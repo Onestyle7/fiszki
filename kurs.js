@@ -1,7 +1,12 @@
-// Kurs B2 → C1. Lekcja: # tytuł, potem 6 słów i kolokacji oraz 4 phrasal verbs (zawsze ostatnie).
+import { PRACA } from './kurs-praca.js';
+import { ZYCIE } from './kurs-zycie.js';
+
+// Kurs B2 → C1: 100 lekcji, 1000 haseł. Tu lekcje 1-24, dalej na przemian praca i życie codzienne.
+// Numery lekcji i kolejność haseł tworzą id, więc nowe lekcje dopisuj na końcu plików. Lekcja: # tytuł, potem 6 słów i kolokacji oraz 4 phrasal verbs (zawsze ostatnie).
 // Wiersz: hasło | tłumaczenie | opis | zdanie. W nawiasie [ ] forma, która wypada w ćwiczeniu z luką.
 export const KURS_ID = 'c1';
-export const KURS_VER = 1;
+export const KURS_VER = 2;
+export const LESSONS_IN = { 1: 24 }; // ile lekcji miały starsze wersje
 const TXT = `
 # Opinie i argumenty
 compelling|przekonujący|so strong or interesting that you believe it or keep paying attention|She made a [compelling] case for changing the law.
@@ -269,13 +274,21 @@ resort to|uciec się do|to do something bad because there is no other choice|The
 give in to|ulec (naciskom, pokusie)|to finally agree or stop fighting against something|Don't [give in to] pressure from your friends.
 `;
 
-export function course() {
-  const lessons = [], cards = [];
-  for (const line of TXT.trim().split('\n')) {
-    if (line.startsWith('# ')) { lessons.push(line.slice(2)); continue; }
-    const [w, t, x, e] = line.split('|'), l = lessons.length, i = cards.filter(c => c.l === l).length;
-    cards.push({ id: `${KURS_ID}-${l}-${i}`, d: KURS_ID, l, ...(i > 5 ? { p: 1 } : {}), w, t, x, e, s: null });
-  }
-  return { lessons, cards };
+const blocks = (txt, tag) => txt.trim().split(/^# /m).filter(Boolean).map(b => {
+  const [title, ...rows] = b.trim().split('\n');
+  return { title, tag, rows };
+});
+function build() {
+  const pr = blocks(PRACA, 'praca'), zy = blocks(ZYCIE, 'na co dzień'), all = blocks(TXT, '');
+  for (let i = 0; i < Math.max(pr.length, zy.length); i++) all.push(...[pr[i], zy[i]].filter(Boolean));
+  return all;
 }
-export const LESSONS = course().lessons;
+const ALL = build();
+export const LESSONS = ALL.map(b => b.title), TAGS = ALL.map(b => b.tag);
+export const course = () => ({
+  lessons: LESSONS,
+  cards: ALL.flatMap(({ tag, rows }, k) => rows.map((row, i) => {
+    const pv = tag ? row[0] === '+' : i > 5, [w, t, x, e] = row.replace(/^\+/, '').split('|');
+    return { id: `${KURS_ID}-${k + 1}-${i}`, d: KURS_ID, l: k + 1, ...(pv ? { p: 1 } : {}), w, t, x, e, s: null };
+  })),
+});

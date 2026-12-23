@@ -1,6 +1,6 @@
 import { ICONS } from './icons.js';
 import { starterDecks } from './data.js';
-import { course, LESSONS, KURS_ID, KURS_VER } from './kurs.js';
+import { course, LESSONS, TAGS, LESSONS_IN, KURS_ID, KURS_VER } from './kurs.js';
 import * as N from './nauka.js';
 
 /* ---------- Dane ---------- */
@@ -18,9 +18,9 @@ function load() {
 function withCourse(d) {
   d = { ...d, set: { ...DEFAULTS, ...d.set } };
   if ((d.kurs || 0) >= KURS_VER) return d;
-  const have = new Set(d.cards.map(c => c.id));
+  const have = new Set(d.cards.map(c => c.id)), had = LESSONS_IN[d.kurs] || 0; // nie przywracamy słów usuniętych ze starszych lekcji
   if (!d.decks.some(k => k.id === KURS_ID)) d.decks = [{ id: KURS_ID, name: 'Kurs B2 → C1', lang: 'en', color: 5, on: true }, ...d.decks];
-  d.cards = [...d.cards, ...course().cards.filter(c => !have.has(c.id))];
+  d.cards = [...d.cards, ...course().cards.filter(c => c.l > had && !have.has(c.id))];
   d.kurs = KURS_VER;
   return d;
 }
@@ -131,18 +131,25 @@ function courseCard() {
   const n = courseNow(), cs = inDeck(KURS_ID);
   return `<section><ul class="list"><li><a class="deck" href="#/kurs"><span class="chip c5">C1</span><span class="dn"><b>Kurs B2 → C1</b><small>${n ? `Lekcja ${n} z ${LESSONS.length}: ${esc(LESSONS[n - 1])}` : `Poznane wszystkie: ${words(cs.length)}`}</small></span>${ic('chevron-right')}</a></li></ul></section>`;
 }
+const STAGES = [[1, 24], [25, 49], [50, 74], [75, 100]];
+function stage([a, b], i, cs, now) {
+  const seen = cs.filter(c => c.s && c.l >= a && c.l <= b).length, all = cs.filter(c => c.l >= a && c.l <= b).length;
+  const rows = LESSONS.slice(a - 1, b).map((t, j) => { const n = a + j, l = cs.filter(c => c.l === n), k = l.filter(c => c.s).length, full = k && k === l.length;
+    return `<li><a class="deck" href="#/kurs/${n}" ${n === now ? 'aria-current="step"' : ''}><span class="les ${full ? 'full' : ''}">${full ? ic('check') : n}</span><span class="dn"><b>${esc(t)}</b><small>${[TAGS[n - 1], k ? `poznane ${k} z ${l.length}` : ''].filter(Boolean).join(', ') || words(l.length)}</small></span>${n === now ? '<span class="st learning">teraz</span>' : ic('chevron-right')}</a></li>`; }).join('');
+  return `<details class="stage" ${now >= a && now <= b ? 'open' : ''}><summary><span class="dn"><b>Etap ${i + 1}</b><small>Lekcje ${a}–${b}, poznane ${seen} z ${all}</small></span>${ic('chevron-right')}</summary><ol class="list">${rows}</ol></details>`;
+}
 function vCourse() {
   const d = deck(KURS_ID); if (!d) return vMissing();
   const cs = inDeck(KURS_ID), seen = cs.filter(c => c.s).length, known = cs.filter(c => N.status(c) === 'known').length, now = courseNow(), n = dailyCount(), left = cs.length - seen;
   return `<div class="in body page">${back('#/', 'Nauka')}<h1 tabindex="-1">Kurs B2 → C1</h1>
     <progress class="cp" value="${seen}" max="${cs.length}" aria-label="Poznane słowa"></progress>
     <p>Poznane ${seen} z ${cs.length}, opanowane ${known}</p>
+    ${left && S.set.perDay ? `<p class="note tempo">Przy ${S.set.perDay} nowych dziennie poznasz resztę w ${N.plural(Math.ceil(left / S.set.perDay), 'dzień', 'dni', 'dni')}. Tempo zmienisz w <a href="#/postepy">Postępach</a>.</p>` : ''}
     ${n && d.on ? `<button class="btn big top" data-act="start" data-mode="mix" data-scope="">Zacznij: ${words(Math.min(n, S.set.size))}</button>`
       : left ? `<button class="btn big top" data-act="start" data-mode="learn" data-scope="${KURS_ID}">Weź ${N.plural(Math.min(left, S.set.size), 'nowe słowo', 'nowe słowa', 'nowych słów')}</button>` : ''}
     <p class="note">Znasz hasło? Wybierz „Już to znam” i potwierdź je z pamięci. Wróci dopiero za kilka tygodni, a na jego miejsce wejdzie następne.</p>
     <label class="check"><input type="checkbox" data-act="toggle" data-id="${KURS_ID}" ${d.on ? 'checked' : ''}><span>Dodawaj kurs do codziennej nauki</span></label>
-    <section><h2>Lekcje</h2><ol class="list">${LESSONS.map((t, i) => { const l = cs.filter(c => c.l === i + 1), k = l.filter(c => c.s).length;
-      return `<li><a class="deck" href="#/kurs/${i + 1}" ${i + 1 === now ? 'aria-current="step"' : ''}><span class="les ${k && k === l.length ? 'full' : ''}">${k && k === l.length ? ic('check') : i + 1}</span><span class="dn"><b>${esc(t)}</b><small>${k ? `poznane ${k} z ${l.length}` : words(l.length)}</small></span>${i + 1 === now ? '<span class="st learning">teraz</span>' : ic('chevron-right')}</a></li>`; }).join('')}</ol></section>
+    <section><h2>Lekcje</h2>${STAGES.map((r, i) => stage(r, i, cs, now)).join('')}</section>
     <section><h2>Same phrasal verbs</h2>${modeButtons(KURS_ID + '~pv')}</section></div>`;
 }
 function vLesson(k) {
