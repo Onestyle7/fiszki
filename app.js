@@ -1,29 +1,57 @@
 import { ICONS } from './icons.js';
 import { starterDecks } from './data.js';
 import { course, LESSONS, TAGS, LESSONS_IN, KURS_ID, KURS_VER } from './kurs.js';
+import { A1_ID, A1_VER, A1_LESSONS, courseA1, gloss } from './kurs-a1.js';
 import * as N from './nauka.js';
 import * as G from './glos.js';
 
 /* ---------- Dane ---------- */
 const KEY = 'fiszki-v1';
-const DEFAULTS = { perDay: 10, size: 10, front: 'word', auto: true };
+const DEFAULTS = { perDay: 10, size: 10, front: 'word', auto: true, big: false };
+// Dwa kursy. `ver` to pole zapisu z wersją kursu, `had` mówi, ile lekcji miała starsza wersja.
+const KURSY = {
+  [KURS_ID]: { name: 'Kurs B2 → C1', chip: 'C1', color: 5, field: 'kurs', ver: KURS_VER, had: LESSONS_IN, make: course, lessons: LESSONS, tags: TAGS, stages: [[1, 24], [25, 49], [50, 74], [75, 100]], set: { perDay: 10, big: false } },
+  [A1_ID]: { name: 'Kurs od zera', chip: 'A1', color: 3, field: 'kursA1', ver: A1_VER, had: {}, make: courseA1, lessons: A1_LESSONS, tags: [], stages: [[1, 10], [11, 20], [21, 30], [31, 40], [41, 50]], set: { perDay: 5, big: true } },
+};
 let S = load();
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
     if (d && valid(d)) return withCourse(d);
-  } catch { /* uszkodzony zapis: zaczynamy od talii startowych */ }
-  return withCourse({ ...starterDecks(), days: {} });
+  } catch { /* uszkodzony zapis: zaczynamy od wyboru poziomu */ }
+  return { decks: [], cards: [], days: {}, set: { ...DEFAULTS } }; // bez poziomu: pokażemy pytanie na start
 }
-// Dokłada kurs do zapisu sprzed jego powstania. Postępy i własne talie zostają nietknięte.
+// Dokłada nowe lekcje do starszego zapisu. Postępy i własne talie zostają nietknięte.
 function withCourse(d) {
   d = { ...d, set: { ...DEFAULTS, ...d.set } };
-  if ((d.kurs || 0) >= KURS_VER) return d;
-  const have = new Set(d.cards.map(c => c.id)), had = LESSONS_IN[d.kurs] || 0; // nie przywracamy słów usuniętych ze starszych lekcji
-  if (!d.decks.some(k => k.id === KURS_ID)) d.decks = [{ id: KURS_ID, name: 'Kurs B2 → C1', lang: 'en', color: 5, on: true }, ...d.decks];
-  d.cards = [...d.cards, ...course().cards.filter(c => c.l > had && !have.has(c.id))];
-  d.kurs = KURS_VER;
+  if (!KURSY[d.set.level]) d.set.level = KURS_ID; // zapisy sprzed kursu A1
+  for (const id in KURSY) if (id === d.set.level || d[KURSY[id].field]) addCourse(d, id);
   return d;
+}
+function addCourse(d, id) {
+  const k = KURSY[id], v = d[k.field] || 0;
+  if (v >= k.ver) return;
+  const have = new Set(d.cards.map(c => c.id)), had = k.had[v] || 0; // nie przywracamy słów usuniętych ze starszych lekcji
+  if (!d.decks.some(x => x.id === id)) d.decks = [{ id, name: k.name, lang: 'en', color: k.color, on: true }, ...d.decks];
+  d.cards = [...d.cards, ...k.make().cards.filter(c => c.l > had && !have.has(c.id))];
+  d[k.field] = k.ver;
+}
+// Zmiana poziomu wyłącza talie poprzedniego i zapamiętuje jego ustawienia. Postępy zostają.
+function setLevel(id) {
+  const from = S.set.level, kept = S.kept ??= {}, back = kept[id];
+  if (from) kept[from] = { on: S.decks.filter(d => d.on).map(d => d.id), set: { perDay: S.set.perDay, big: S.set.big } };
+  let on = back?.on || [id];
+  if (id === KURS_ID && !back) {
+    const st = starterDecks(), add = st.decks.filter(d => !deck(d.id)).map(d => d.id);
+    S.decks.push(...st.decks.filter(d => add.includes(d.id))); S.cards.push(...st.cards.filter(c => add.includes(c.d)));
+    on = [id, ...st.decks.map(d => d.id)];
+  }
+  if (!deck(id)) S[KURSY[id].field] = 0;
+  addCourse(S, id);
+  if (!S.decks.some(d => on.includes(d.id))) on.push(id);
+  for (const d of S.decks) d.on = on.includes(d.id);
+  Object.assign(S.set, back?.set || KURSY[id].set, { level: id });
+  save();
 }
 function valid(d) {
   return Array.isArray(d.decks) && Array.isArray(d.cards) && d.days && typeof d.days === 'object' &&
@@ -39,10 +67,11 @@ const today = () => N.dayKey();
 const deck = id => S.decks.find(d => d.id === id);
 // Zakres: "talia", "c1~5" (lekcja) albo "c1~pv" (phrasal verbs)
 const inScope = sc => { const [d, k] = sc.split('~'); return S.cards.filter(c => c.d === d && (!k || (k === 'pv' ? c.p : c.l === +k))); };
-const scopeHref = sc => { const [d, k] = sc.split('~'); return d === KURS_ID ? '#/kurs' + (+k ? '/' + k : '') : `#/talia/${encodeURIComponent(d)}`; };
+const scopeHref = sc => { const [d, k] = sc.split('~'); return KURSY[d] ? kursHref(d, +k) : `#/talia/${encodeURIComponent(d)}`; };
 const homeOf = c => scopeHref(c.l ? `${c.d}~${c.l}` : c.d);
-// Nowe słowa: najpierw kurs po kolei, potem reszta losowo
-const freshFirst = cs => N.shuffle(cs.filter(c => !c.s)).sort((a, b) => (a.l || 999) - (b.l || 999));
+// Nowe słowa: najpierw kurs po kolei (od zera także w obrębie lekcji), potem reszta losowo
+const place = c => (c.l || 999) + (c.d === A1_ID ? c.id.split('-')[2] / 100 : 0);
+const freshFirst = cs => N.shuffle(cs.filter(c => !c.s)).sort((a, b) => place(a) - place(b));
 const inDeck = id => S.cards.filter(c => c.d === id);
 const active = () => S.cards.filter(c => deck(c.d)?.on);
 const day = () => (S.days[today()] ??= { n: 0, ok: 0, new: 0 });
@@ -89,10 +118,21 @@ const MODES = {
   cloze: ['text-cursor-input', 'Luka w zdaniu'],
   match: ['shuffle', 'Pary na czas'],
 };
-const modeButtons = scope => `<div class="modes">${Object.entries(MODES).map(([m, [i, l]]) =>
+// Od zera: najpierw rozpoznawanie, pisanie na końcu
+const MODES_A1 = { flash: MODES.flash, choice: MODES.choice, hear: ['headphones', 'Słuchaj i wybierz'], match: MODES.match, cloze: MODES.cloze, type: ['pencil-line', 'Napisz słowo'] };
+const isA1 = scope => scope ? scope.split('~')[0] === A1_ID : S.set.level === A1_ID;
+const modeButtons = scope => `<div class="modes">${Object.entries(isA1(scope) ? MODES_A1 : MODES).map(([m, [i, l]]) =>
   `<button data-act="start" data-mode="${m}" data-scope="${esc(scope)}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 /* ---------- Ekrany ---------- */
+function vStart() {
+  const b = (id, t, d) => `<button class="pickl" data-act="level" data-id="${id}"><span class="dn"><b>${t}</b><small>${d}</small></span>${ic('chevron-right')}</button>`;
+  return `<div class="hero start"><div class="in"><div class="herotop"><span class="brand">Fiszki</span></div>
+    <h1 tabindex="-1">Ile angielskiego już znasz?</h1>
+    ${b(A1_ID, 'Zaczynam od zera', `Poziom A1: ${A1_LESSONS.length * 10} pierwszych słów. Każde zdanie ma polskie tłumaczenie.`)}
+    ${b(KURS_ID, 'Znam już sporo', `Od B2 do C1: ${LESSONS.length * 10} słów i phrasal verbs z opisami po angielsku.`)}
+    <p class="done">Poziom zmienisz w każdej chwili w Postępach.</p></div></div>`;
+}
 function vHome() {
   const n = dailyCount(), st = N.streak(S.days, today()), size = Math.min(n, S.set.size), done = S.days[today()]?.n || 0;
   const any = active().length;
@@ -114,46 +154,47 @@ function vHome() {
     </div>`;
 }
 
-const courseNow = () => { const f = inDeck(KURS_ID).filter(c => !c.s).map(c => c.l); return f.length ? Math.min(...f) : 0; };
+const kursHref = (id, n) => `#/kurs/${id}${n ? '/' + n : ''}`;
+const courseNow = id => { const f = inDeck(id).filter(c => !c.s).map(c => c.l); return f.length ? Math.min(...f) : 0; };
 function courseCard() {
-  if (!deck(KURS_ID)?.on) return '';
-  const n = courseNow(), cs = inDeck(KURS_ID);
-  return `<section><ul class="list"><li><a class="deck" href="#/kurs"><span class="chip c5">C1</span><span class="dn"><b>Kurs B2 → C1</b><small>${n ? `Lekcja ${n} z ${LESSONS.length}: ${esc(LESSONS[n - 1])}` : `Poznane wszystkie: ${words(cs.length)}`}</small></span>${ic('chevron-right')}</a></li></ul></section>`;
+  const id = S.set.level, k = KURSY[id];
+  if (!deck(id)?.on) return '';
+  const n = courseNow(id), cs = inDeck(id);
+  return `<section><ul class="list"><li><a class="deck" href="${kursHref(id)}"><span class="chip c${k.color}">${k.chip}</span><span class="dn"><b>${k.name}</b><small>${n ? `Lekcja ${n} z ${k.lessons.length}: ${esc(k.lessons[n - 1])}` : `Poznane wszystkie: ${words(cs.length)}`}</small></span>${ic('chevron-right')}</a></li></ul></section>`;
 }
-const STAGES = [[1, 24], [25, 49], [50, 74], [75, 100]];
-function stage([a, b], i, cs, now) {
-  const seen = cs.filter(c => c.s && c.l >= a && c.l <= b).length, all = cs.filter(c => c.l >= a && c.l <= b).length;
-  const rows = LESSONS.slice(a - 1, b).map((t, j) => { const n = a + j, l = cs.filter(c => c.l === n), k = l.filter(c => c.s).length, full = k && k === l.length;
-    return `<li><a class="deck" href="#/kurs/${n}" ${n === now ? 'aria-current="step"' : ''}><span class="les ${full ? 'full' : ''}">${full ? ic('check') : n}</span><span class="dn"><b>${esc(t)}</b><small>${[TAGS[n - 1], k ? `poznane ${k} z ${l.length}` : ''].filter(Boolean).join(', ') || words(l.length)}</small></span>${n === now ? '<span class="st learning">teraz</span>' : ic('chevron-right')}</a></li>`; }).join('');
+function stage(id, [a, b], i, cs, now) {
+  const k = KURSY[id], seen = cs.filter(c => c.s && c.l >= a && c.l <= b).length, all = cs.filter(c => c.l >= a && c.l <= b).length;
+  const rows = k.lessons.slice(a - 1, b).map((t, j) => { const n = a + j, l = cs.filter(c => c.l === n), s = l.filter(c => c.s).length, full = s && s === l.length;
+    return `<li><a class="deck" href="${kursHref(id, n)}" ${n === now ? 'aria-current="step"' : ''}><span class="les ${full ? 'full' : ''}">${full ? ic('check') : n}</span><span class="dn"><b>${esc(t)}</b><small>${[k.tags[n - 1], s ? `poznane ${s} z ${l.length}` : ''].filter(Boolean).join(', ') || words(l.length)}</small></span>${n === now ? '<span class="st learning">teraz</span>' : ic('chevron-right')}</a></li>`; }).join('');
   return `<details class="stage" ${now >= a && now <= b ? 'open' : ''}><summary><span class="dn"><b>Etap ${i + 1}</b><small>Lekcje ${a}–${b}, poznane ${seen} z ${all}</small></span>${ic('chevron-right')}</summary><ol class="list">${rows}</ol></details>`;
 }
-function vCourse() {
-  const d = deck(KURS_ID); if (!d) return vMissing();
-  const cs = inDeck(KURS_ID), seen = cs.filter(c => c.s).length, known = cs.filter(c => N.status(c) === 'known').length, now = courseNow(), n = dailyCount(), left = cs.length - seen;
-  return `<div class="in body page">${back('#/', 'Nauka')}<h1 tabindex="-1">Kurs B2 → C1</h1>
+function vCourse(id) {
+  const d = deck(id), k = KURSY[id]; if (!d) return vMissing();
+  const cs = inDeck(id), seen = cs.filter(c => c.s).length, known = cs.filter(c => N.status(c) === 'known').length, now = courseNow(id), n = dailyCount(), left = cs.length - seen;
+  return `<div class="in body page">${back('#/', 'Nauka')}<h1 tabindex="-1">${k.name}</h1>
     <progress class="cp" value="${seen}" max="${cs.length}" aria-label="Poznane słowa"></progress>
     <p>Poznane ${seen} z ${cs.length}, opanowane ${known}</p>
     ${left && S.set.perDay ? `<p class="note tempo">Przy ${S.set.perDay} nowych dziennie poznasz resztę w ${N.plural(Math.ceil(left / S.set.perDay), 'dzień', 'dni', 'dni')}. Tempo zmienisz w <a href="#/postepy">Postępach</a>.</p>` : ''}
     ${n && d.on ? `<button class="btn big top" data-act="start" data-mode="mix" data-scope="">Zacznij: ${words(Math.min(n, S.set.size))}</button>`
-      : left ? `<button class="btn big top" data-act="start" data-mode="learn" data-scope="${KURS_ID}">Weź ${N.plural(Math.min(left, S.set.size), 'nowe słowo', 'nowe słowa', 'nowych słów')}</button>` : ''}
-    <p class="note">Znasz hasło? Wybierz „Już to znam” i potwierdź je z pamięci. Wróci dopiero za kilka tygodni, a na jego miejsce wejdzie następne.</p>
-    <label class="check"><input type="checkbox" data-act="toggle" data-id="${KURS_ID}" ${d.on ? 'checked' : ''}><span>Dodawaj kurs do codziennej nauki</span></label>
-    <section><h2>Lekcje</h2>${STAGES.map((r, i) => stage(r, i, cs, now)).join('')}</section>
-    <section><h2>Same phrasal verbs</h2>${modeButtons(KURS_ID + '~pv')}</section></div>`;
+      : left ? `<button class="btn big top" data-act="start" data-mode="learn" data-scope="${id}">Weź ${N.plural(Math.min(left, S.set.size), 'nowe słowo', 'nowe słowa', 'nowych słów')}</button>` : ''}
+    <p class="note">Znasz już jakieś słowo? Wybierz „Już to znam” i potwierdź je z pamięci. Wróci dopiero za kilka tygodni, a na jego miejsce wejdzie następne.</p>
+    <label class="check"><input type="checkbox" data-act="toggle" data-id="${id}" ${d.on ? 'checked' : ''}><span>Dodawaj kurs do codziennej nauki</span></label>
+    <section><h2>Lekcje</h2>${k.stages.map((r, i) => stage(id, r, i, cs, now)).join('')}</section>
+    ${id === KURS_ID ? `<section><h2>Same phrasal verbs</h2>${modeButtons(id + '~pv')}</section>` : ''}</div>`;
 }
-function vLesson(k) {
-  const t = LESSONS[k - 1], sc = `${KURS_ID}~${k}`, cs = inScope(sc), f = cs.filter(c => !c.s).length;
-  if (!t || !deck(KURS_ID)) return vMissing();
-  return `<div class="in body page">${back('#/kurs', 'Kurs B2 → C1')}<h1 tabindex="-1">Lekcja ${+k}: ${esc(t)}</h1>
+function vLesson(id, k) {
+  const t = KURSY[id].lessons[k - 1], sc = `${id}~${k}`, cs = inScope(sc), f = cs.filter(c => !c.s).length, pv = cs.filter(c => c.p);
+  if (!t || !deck(id)) return vMissing();
+  return `<div class="in body page">${back(kursHref(id), KURSY[id].name)}<h1 tabindex="-1">Lekcja ${+k}: ${esc(t)}</h1>
     ${f ? `<button class="btn big" data-act="start" data-mode="learn" data-scope="${sc}">Ucz się: ${N.plural(Math.min(f, S.set.size), 'nowe słowo', 'nowe słowa', 'nowych słów')}</button>` : ''}
     ${cs.length ? `<section><h2>Sprawdź się z tej lekcji</h2>${modeButtons(sc)}</section>` : ''}
     <section><h2>Słowa</h2><ul class="list">${cs.filter(c => !c.p).map(wordRow).join('')}</ul></section>
-    <section><h2>Phrasal verbs</h2><ul class="list">${cs.filter(c => c.p).map(wordRow).join('')}</ul></section></div>`;
+    ${pv.length ? `<section><h2>Phrasal verbs</h2><ul class="list">${pv.map(wordRow).join('')}</ul></section>` : ''}</div>`;
 }
 
 const deckRow = d => {
   const cs = inDeck(d.id), k = cs.filter(c => N.status(c) === 'known').length, l = cs.filter(c => N.status(c) === 'learning').length;
-  return `<li><a class="deck" href="${scopeHref(d.id)}"><span class="chip c${d.color % COLORS}">${d.id === KURS_ID ? 'C1' : esc(d.lang)}</span>
+  return `<li><a class="deck" href="${scopeHref(d.id)}"><span class="chip c${d.color % COLORS}">${KURSY[d.id]?.chip || esc(d.lang)}</span>
     <span class="dn"><b>${esc(d.name)}</b><small>${words(cs.length)}${l ? `, w nauce ${l}` : ''}${k ? `, opanowane ${k}` : ''}${d.on ? '' : ', wyłączona'}</small></span>${ic('chevron-right')}</a></li>`;
 };
 function vDecks() {
@@ -187,6 +228,7 @@ function vWord(id, cid) {
     ${field('w', 'Słowo', c.w, { req: 1 })}${field('t', 'Tłumaczenie', c.t, { req: 1 })}
     ${field('x', 'Opis (opcjonalnie)', c.x, { area: 1, hint: 'Zobaczysz go w ćwiczeniu „Zgadnij z opisu”. Bez opisu pokażę tłumaczenie.' })}
     ${field('e', 'Przykładowe zdanie (opcjonalnie)', c.e, { area: 1, hint: 'Powstanie z niego ćwiczenie z luką. Odmienioną formę weź w nawias: She [came up with] it.' })}
+    ${field('tr', 'Tłumaczenie zdania (opcjonalnie)', c.tr, { area: 1 })}
     <button class="btn">${c.id ? 'Zapisz zmiany' : 'Dodaj słowo'}</button>
     ${c.id ? `<button type="button" class="danger" data-act="delword" data-id="${esc(c.id)}">${ic('trash-2')}Usuń słowo</button>` : ''}</form></div>`;
 }
@@ -207,8 +249,9 @@ function vImport(id) {
     <button class="btn">Dodaj do talii</button></form></div>`;
 }
 
+const myPacks = () => { const p = G.packsFor(active()); return p.length ? p : G.PACKS; };
 function vProgress() {
-  const t = today(), a = S.cards, by = k => a.filter(c => N.status(c) === k).length;
+  const t = today(), a = S.cards.filter(c => c.s || deck(c.d)?.on), by = k => a.filter(c => N.status(c) === k).length;
   const wk = Array.from({ length: 7 }, (_, i) => N.addDays(t, i - 6));
   const hard = a.filter(c => c.s?.lapses).sort((x, y) => y.s.lapses - x.s.lapses).slice(0, 5);
   const opt = (id, label, vals, cur) => `<div class="row"><label for="${id}">${label}</label><select id="${id}" data-set="${id}">${vals.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
@@ -217,12 +260,14 @@ function vProgress() {
       return `<li class="${n ? 'on' : ''}"><span>${new Date(y, m - 1, dd).toLocaleDateString('pl-PL', { weekday: 'short' }).replace('.', '')}</span><b>${n}</b></li>`; }).join('')}</ol><p class="note">Liczba odpowiedzi każdego dnia.</p></section>
     <section><h2>Twoje słowa</h2><dl class="stats"><div><dt>Opanowane</dt><dd>${by('known')}</dd></div><div><dt>W nauce</dt><dd>${by('learning')}</dd></div><div><dt>Nowe</dt><dd>${by('new')}</dd></div></dl><p class="note">Słowo jest opanowane, gdy wraca nie częściej niż co 3 tygodnie.</p></section>
     ${hard.length ? `<section><h2>Sprawiają kłopot</h2><ul class="list">${hard.map(wordRow).join('')}</ul></section>` : ''}
-    <section><h2>Ustawienia</h2>${opt('perDay', 'Nowe słowa dziennie', [0, 5, 10, 15, 20, 30].map(v => [v, v]), S.set.perDay)}
+    <section><h2>Ustawienia</h2>${opt('level', 'Poziom', [[A1_ID, 'od zera (A1)'], [KURS_ID, 'B2 → C1']], S.set.level)}
+      ${opt('perDay', 'Nowe słowa dziennie', [0, 5, 10, 15, 20, 30].map(v => [v, v]), S.set.perDay)}
       ${opt('size', 'Słowa w sesji', [5, 10, 15, 20].map(v => [v, v]), S.set.size)}
       ${opt('front', 'Przód fiszki', [['word', 'słowo'], ['trans', 'tłumaczenie']], S.set.front)}
-      <label class="check"><input type="checkbox" data-set="auto" ${S.set.auto ? 'checked' : ''}><span>Czytaj słowa na głos</span></label></section>
+      <label class="check"><input type="checkbox" data-set="auto" ${S.set.auto ? 'checked' : ''}><span>Czytaj słowa na głos</span></label>
+      <label class="check"><input type="checkbox" data-set="big" ${S.set.big ? 'checked' : ''}><span>Większy tekst</span></label></section>
     <section><h2>Nagrania</h2><p>Słowa i zdania z kursu czyta nagrany głos z brytyjskim akcentem. Pobierz wszystkie, jeśli chcesz ich słuchać bez internetu.</p>
-      <div class="acts"><button class="btn small quiet" data-act="getvoice">${ic('download')}Pobierz nagrania (${G.MB} MB)</button></div><p class="note" id="vst" role="status"></p></section>
+      <div class="acts"><button class="btn small quiet" data-act="getvoice">${ic('download')}Pobierz nagrania (${G.mb(myPacks())} MB)</button></div><p class="note" id="vst" role="status"></p></section>
     <section><h2>Kopia zapasowa</h2><p>Dane są tylko w tym telefonie lub przeglądarce. Pobierz kopię, żeby przenieść je dalej.</p>
       <div class="acts"><button class="btn small quiet" data-act="export">${ic('download')}Pobierz kopię</button><label class="btn small quiet filebtn">${ic('upload')}Wczytaj kopię<input type="file" id="restore" accept=".json,application/json"></label></div></section>
     ${standalone() ? '' : `<section><h2>Instalacja na telefonie</h2>${installText()}</section>`}</div>`;
@@ -254,21 +299,34 @@ function pick(mode, scope) {
   if (mode === 'cloze') ok = pool.filter(c => N.cloze(c, langOf(c)));
   if (mode === 'extra') { const seen = ok.filter(c => c.s); if (seen.length >= 4) ok = seen; }
   const rank = c => N.isDue(c, t) ? 0 : c.s ? 1 : 2;
-  return N.shuffle(ok).sort((a, b) => rank(a) - rank(b) || (a.s ? 0 : (a.l || 999) - (b.l || 999))).slice(0, mode === 'match' ? 6 : size);
+  ok = N.shuffle(ok).sort((a, b) => rank(a) - rank(b) || (a.s ? 0 : (a.l || 999) - (b.l || 999)));
+  if (mode !== 'match') return ok.slice(0, size);
+  const seen = new Set(), out = []; // pary: bez słów o wspólnym znaczeniu
+  for (const c of ok) {
+    const k = [...N.meanings(c.t), '=' + c.w.toLowerCase()];
+    if (!k.some(m => seen.has(m))) { k.forEach(m => seen.add(m)); if (out.push(c) === 6) break; }
+  }
+  return out;
 }
-function options(c) {
-  const seen = new Set([c.t.toLowerCase()]), out = [];
-  for (const x of [...N.shuffle(inDeck(c.d)).sort((a, b) => (a.p !== c.p) - (b.p !== c.p)), ...N.shuffle(S.cards.filter(y => y.d !== c.d && langOf(y) === langOf(c)))]) {
-    const k = x.t.toLowerCase();
-    if (x.w.toLowerCase() === c.w.toLowerCase() || seen.has(k)) continue;
-    seen.add(k); out.push(x.t);
+// Brzmią tak samo, więc nie mogą być odpowiedziami w jednym pytaniu ze słuchu
+const SAME = [['i', 'eye'], ['see', 'sea'], ['two', 'to'], ['four', 'for'], ['son', 'sun'], ['no', 'know'], ['right', 'write'], ['hour', 'our'], ['weather', 'whether']];
+const sameSound = (a, b) => SAME.some(p => p.includes(a.toLowerCase()) && p.includes(b.toLowerCase()));
+function options(c, ear) {
+  const seen = new Set(N.meanings(c.t)), out = [];
+  const far = x => (x.p !== c.p) + (c.d === A1_ID && Math.abs(x.l - c.l) > 1); // od zera: odpowiedzi z sąsiednich lekcji
+  for (const x of [...N.shuffle(inDeck(c.d)).sort((a, b) => far(a) - far(b)), ...N.shuffle(S.cards.filter(y => y.d !== c.d && langOf(y) === langOf(c)))]) {
+    const k = N.meanings(x.t);
+    if (x.w.toLowerCase() === c.w.toLowerCase() || k.some(m => seen.has(m)) || (ear && sameSound(x.w, c.w))) continue;
+    k.forEach(m => seen.add(m)); out.push(x.t);
     if (out.length === 3) break;
   }
   return out.length ? N.shuffle([c.t, ...out]) : null;
 }
 function typeFor(c) {
   if (!c.s) return 'intro';
-  const r = c.s.reps, can = ['type', ...(N.cloze(c, langOf(c)) ? ['cloze'] : []), ...(G.canSay(c) ? ['listen'] : [])];
+  const r = c.s.reps, luka = N.cloze(c, langOf(c)) ? ['cloze'] : [];
+  if (c.d === A1_ID) return ['choice', 'hear', luka[0] || 'type', 'type'][r] || N.shuffle(['type', 'hear', ...luka])[0]; // od zera: rozpoznaj, usłysz, uzupełnij, napisz
+  const can = ['type', ...luka, ...(G.canSay(c) ? ['listen'] : [])];
   if (c.l) return r <= 1 ? 'type' : N.shuffle(can)[0]; // kurs: od początku piszesz z pamięci
   if (r <= 1) return 'choice';
   if (r === 2) return 'type';
@@ -279,7 +337,7 @@ const MIXED = ['mix', 'extra', 'learn'];
 function start(mode, scope) {
   const cards = pick(mode, scope);
   G.preload(cards);
-  if (!cards.length || (mode === 'match' && new Set(cards.map(c => c.t)).size < 3)) {
+  if (!cards.length || (mode === 'match' && cards.length < 3)) {
     toast(mode === 'cloze' ? 'Żadne słowo nie ma zdania z luką. Dodaj przykładowe zdania.' : mode === 'match' ? 'Do par potrzebne są co najmniej 3 słowa.' : 'Brak słów do ćwiczenia.');
     return;
   }
@@ -295,12 +353,13 @@ function step() {
   while ((it = Q.items.shift())) { Q.card = S.cards.find(c => c.id === it.id); if (Q.card) break; }
   if (!it) { Q.end = true; return; }
   Q.type = it.type; Q.claim = it.claim;
-  if (Q.type === 'choice' && !(Q.opts = options(Q.card))) Q.type = 'flash';
+  if (Q.type === 'hear' && !G.canSay(Q.card)) Q.type = 'choice';
+  if (['choice', 'hear'].includes(Q.type) && !(Q.opts = options(Q.card, Q.type === 'hear'))) Q.type = 'flash';
   if (Q.type === 'cloze' && !N.cloze(Q.card, langOf(Q.card))) Q.type = 'type';
 }
 function autoSay() {
   if (!Q || Q.end || Q.mode === 'match') return;
-  if (Q.type === 'listen' && !Q.fb) speak(Q.card);
+  if (['listen', 'hear'].includes(Q.type) && !Q.fb) speak(Q.card);
   else if (S.set.auto && (Q.fb || Q.type === 'intro' || Q.type === 'choice' || (Q.type === 'flash' && (S.set.front === 'word' ? !Q.flip : Q.flip)))) speak(Q.card);
 }
 function confirmKnown(c) {
@@ -322,7 +381,7 @@ function record(c, grade) {
   save();
 }
 function next() {
-  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: Q.card.l && N.cloze(Q.card, langOf(Q.card)) ? 'cloze' : 'choice' });
+  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: Q.card.l && Q.card.d !== A1_ID && N.cloze(Q.card, langOf(Q.card)) ? 'cloze' : 'choice' });
   else record(Q.card, Q.fb ? Q.fb.grade : 0);
   step(); show();
 }
@@ -337,7 +396,21 @@ const shell = (inner, prog) => {
   return `<div class="session c${c % COLORS}"><div class="in"><div class="bar"><button class="iconbtn" data-act="quit" aria-label="Zakończ sesję">${ic('x')}</button>
     <progress value="${prog[0]}" max="${prog[1]}" aria-label="Postęp sesji"></progress><span class="num">${prog[0]} z ${prog[1]}</span></div>${inner}</div></div>`;
 };
-const example = c => c.e ? `<p class="ex">${esc(N.sentence(c))}${sayBtn(c, 'e', 'mini')}</p>` : '';
+const example = c => !c.e ? '' : S.set.level === A1_ID && langOf(c) === 'en' ? glossed(c)
+  : `<p class="ex">${esc(N.sentence(c))}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}`;
+// Zdanie dla początkujących: pod spodem tłumaczenie, a każde słowo można dotknąć
+function glossed(c) {
+  let h = '', run = '';
+  const end = () => { if (run) h += `<span class="nb">${run}</span>`; run = ''; };
+  for (const [x, m] of gloss(N.sentence(c))) {
+    if (m) run += `<button type="button" class="tok" data-act="tok" data-m="${esc(m)}" lang="en">${esc(x)}</button>`;
+    else for (const t of x.split(/(\s+)/)) if (/^\s+$/.test(t)) { end(); h += ' '; } else run += esc(t);
+  }
+  end();
+  return `<div class="sen"><p class="ex">${h}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}<p class="gl" role="status">Dotknij angielskiego słowa, a pokażę, co znaczy.</p></div>`;
+}
+// Podpowiedziany początek; jednoliterowego słowa („I”) nie zdradzamy
+const start1 = (word, n) => word.length > 1 ? word.slice(0, 1 + n) : '';
 // Tekst, który trzeba wpisać: w zdaniu bywa odmieniony
 const target = c => Q.type === 'cloze' ? N.cloze(c, langOf(c))[2] : N.splitArticle(c.w, langOf(c))[1];
 
@@ -347,19 +420,21 @@ function feedback() {
     ${f.given && f.res !== 'ok' && !f.over ? `<p>Twoja odpowiedź: ${esc(f.given)}</p>` : ''}
     <p class="ans"><b>${esc(c.w)}</b>${sayBtn(c)}</p><p>${esc(c.t)}</p>${example(c)}</div>
     <button class="btn big" data-act="next" data-focus>Dalej</button>
-    ${f.res === 'no' && Q.type !== 'choice' ? '<button class="ghost" data-act="override">Moja odpowiedź też pasuje</button>' : ''}`;
+    ${f.res === 'no' && !['choice', 'hear'].includes(Q.type) ? '<button class="ghost" data-act="override">Moja odpowiedź też pasuje</button>' : ''}`;
 }
 const inputForm = (prefix, tools = '', rest = '') => `<form data-form="answer" autocomplete="off"><div class="ansbox">${prefix ? `<span class="pre" aria-hidden="true">${esc(prefix).replace(/ /g, '&nbsp;')}</span>` : ''}
   <input id="ans" data-focus value="${esc(Q.val)}" aria-label="${prefix ? `Dopisz resztę słowa. Początek: ${esc(prefix)}` : 'Wpisz słowo'}" placeholder="${prefix ? esc(rest.replace(/[^\s'-]/g, '_')) : 'wpisz słowo'}" ${prefix ? `class="rest ${(prefix + rest).length > 14 ? 'long' : ''}"` : ''} autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"></div>
   <button class="btn big">Sprawdź</button><div class="tools">${tools}<button type="button" class="ghost" data-act="dunno">Nie wiem</button></div></form>`;
+
+const players = c => `<button type="button" class="playbig" data-act="say" data-id="${esc(c.id)}">${ic('volume-2')}Odtwórz</button><button type="button" class="slow" data-act="say" data-rate=".65" data-id="${esc(c.id)}">Wolniej</button>`;
 
 function vSession() {
   if (!Q) { queueMicrotask(() => location.replace('#/')); return ''; }
   if (Q.end) return vSummary();
   if (Q.mode === 'match') return vMatch();
   const c = Q.card, L = langOf(c), prog = [Q.done.size, Q.total];
-  const bare = Q.type === 'cloze' ? target(c) : N.splitArticle(c.w, L)[1], pre = bare.slice(0, 1 + Q.hint);
-  const hintBtn = pre.length < bare.length ? `<button type="button" class="ghost" data-act="hint">${ic('lightbulb')}Kolejna litera</button>` : '';
+  const bare = Q.type === 'cloze' ? target(c) : N.splitArticle(c.w, L)[1], pre = start1(bare, Q.hint);
+  const hintBtn = pre && pre.length < bare.length ? `<button type="button" class="ghost" data-act="hint">${ic('lightbulb')}Kolejna litera</button>` : '';
   let h;
   if (Q.type === 'intro') h = `<p class="task">Nowe słowo</p><div class="card"><p class="w"><b>${esc(c.w)}</b>${sayBtn(c)}</p><p class="tr">${esc(c.t)}</p>${c.x ? `<p>${esc(c.x)}</p>` : ''}${example(c)}</div><button class="btn big" data-act="next" data-focus>Dalej, zapytaj mnie za chwilę</button><button class="ghost" data-act="known">Już to znam</button>`;
   if (Q.type === 'flash') {
@@ -372,15 +447,17 @@ function vSession() {
   }
   if (Q.type === 'choice') h = `<p class="task">Co to znaczy?</p><div class="card short"><p class="w"><b>${esc(c.w)}</b>${sayBtn(c)}</p></div>
       ${Q.fb ? feedback() : `<div class="opts">${Q.opts.map((o, i) => `<button data-act="opt" data-i="${i}">${esc(o)}</button>`).join('')}</div>`}`;
+  if (Q.type === 'hear') h = `<p class="task">Co słyszysz?</p><div class="card short listen">${Q.fb ? '' : players(c)}</div>
+      ${Q.fb ? feedback() : `<div class="opts">${Q.opts.map((o, i) => `<button data-act="opt" data-i="${i}">${esc(o)}</button>`).join('')}</div>`}`;
   if (Q.type === 'type') {
     const len = bare.replace(/[\s'-]/g, '').length, ws = bare.split(/\s+/).length;
     h = `<p class="task">${Q.claim ? 'Potwierdź z pamięci' : 'Jakie to słowo?'}</p><div class="card short"><p class="desc">${esc(c.x || c.t)}</p>${c.x && Q.trans && !Q.fb ? `<p class="tr">${esc(c.t)}</p>` : ''}<p class="len">${ws > 1 ? words(ws) + ', ' : ''}${N.plural(len, 'litera', 'litery', 'liter')}</p></div>
       ${Q.fb ? feedback() : inputForm(pre, `${hintBtn}${c.x && !Q.trans ? '<button type="button" class="ghost" data-act="trans">Tłumaczenie</button>' : ''}`, bare.slice(pre.length))}`;
   }
-  if (Q.type === 'listen') h = `<p class="task">Zapisz, co słyszysz</p><div class="card short listen">${Q.fb ? '' : `<button type="button" class="playbig" data-act="say" data-id="${esc(c.id)}">${ic('volume-2')}Odtwórz</button><button type="button" class="slow" data-act="say" data-rate=".65" data-id="${esc(c.id)}">Wolniej</button>`}</div>${Q.fb ? feedback() : inputForm('')}`;
+  if (Q.type === 'listen') h = `<p class="task">Zapisz, co słyszysz</p><div class="card short listen">${Q.fb ? '' : players(c)}</div>${Q.fb ? feedback() : inputForm('')}`;
   if (Q.type === 'cloze') {
     const [a, b] = N.cloze(c, L);
-    h = `<p class="task">Uzupełnij zdanie</p><div class="card short"><p class="desc">${esc(a)}<span class="gap">${Q.fb ? esc(bare) : '<span class="sr">luka</span>'}</span>${esc(b)}</p>${Q.fb ? '' : `<p class="len">${esc(c.t)}</p>`}</div>${Q.fb ? feedback() : inputForm(pre, hintBtn, bare.slice(pre.length))}`;
+    h = `<p class="task">Uzupełnij zdanie</p><div class="card short"><p class="desc">${esc(a)}<span class="gap">${Q.fb ? esc(bare) : '<span class="sr">luka</span>'}</span>${esc(b)}</p>${Q.fb ? '' : c.tr ? `<p class="extr">${esc(c.tr)}</p><p class="len">Brakuje słowa: <b>${esc(c.t)}</b></p>` : `<p class="len">${esc(c.t)}</p>`}</div>${Q.fb ? feedback() : inputForm(pre, hintBtn, bare.slice(pre.length))}`;
   }
   return shell(h, prog);
 }
@@ -403,8 +480,7 @@ function vSummary() {
 
 /* ---------- Pary ---------- */
 function startMatch(cards) {
-  const seen = new Set(), cs = cards.filter(c => !seen.has(c.t) && !seen.has(c.w) && seen.add(c.t) && seen.add(c.w));
-  Object.assign(Q, { cards: cs, total: cs.length, L: N.shuffle(cs), R: N.shuffle(cs), hit: new Set(), sel: null, miss: 0, t0: Date.now(), wrong: null });
+  Object.assign(Q, { L: N.shuffle(cards), R: N.shuffle(cards), hit: new Set(), sel: null, miss: 0, t0: Date.now(), wrong: null });
 }
 function vMatch() {
   const b = (c, side) => { const k = side + c.id, on = Q.sel === k, off = Q.hit.has(c.id);
@@ -429,16 +505,18 @@ function pair(side, id) {
 /* ---------- Router ---------- */
 function render(focus = true) {
   const p = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
-  const ses = p[0] === 'sesja';
+  const ask = !S.set.level, ses = !ask && p[0] === 'sesja';
   if (!ses && Q) { Q = null; G.stop(); }
-  const v = ses ? vSession() : p[0] === 'talie' ? vDecks() : p[0] === 'nowa-talia' ? vDeckForm() : p[0] === 'postepy' ? vProgress()
-    : p[0] === 'kurs' || (p[0] === 'talia' && p[1] === KURS_ID && !p[2]) ? (p[0] === 'kurs' && p[1] ? vLesson(p[1]) : vCourse())
+  const v = ask ? vStart() : ses ? vSession() : p[0] === 'talie' ? vDecks() : p[0] === 'nowa-talia' ? vDeckForm() : p[0] === 'postepy' ? vProgress()
+    : p[0] === 'kurs' ? (KURSY[p[1]] ? (p[2] ? vLesson(p[1], p[2]) : vCourse(p[1])) : p[1] ? vLesson(S.set.level, p[1]) : vCourse(S.set.level))
+    : p[0] === 'talia' && KURSY[p[1]] && !p[2] ? vCourse(p[1])
     : p[0] === 'talia' ? (p[2] === 'slowo' ? vWord(p[1], p[3]) : p[2] === 'import' ? vImport(p[1]) : p[2] === 'edytuj' ? vDeckForm(p[1]) : vDeck(p[1])) : vHome();
   $('#app').innerHTML = v;
-  document.body.classList.toggle('insession', ses);
+  document.body.classList.toggle('insession', ses || ask);
+  document.documentElement.classList.toggle('big', !!S.set.big);
   const tab = p[0] === 'postepy' ? 2 : /^(tali|nowa)/.test(p[0]) ? 1 : 0;
-  $('#nav').innerHTML = ses ? '' : [['#/', 'house', 'Nauka'], ['#/talie', 'layers', 'Talie'], ['#/postepy', 'chart-no-axes-column', 'Postępy']].map(([h, i, l], n) => `<a href="${h}" ${n === tab ? 'aria-current="page"' : ''}>${ic(i)}${l}</a>`).join('');
-  if (p[0] === 'postepy') G.saved().then(n => { const e = $('#vst'); if (e && !e.textContent) e.textContent = n >= G.PACKS.length ? 'Wszystkie nagrania są już w telefonie.' : n ? `W telefonie są nagrania z ${N.plural(n, 'lekcji', 'lekcji', 'lekcji')}.` : ''; });
+  $('#nav').innerHTML = ses || ask ? '' : [['#/', 'house', 'Nauka'], ['#/talie', 'layers', 'Talie'], ['#/postepy', 'chart-no-axes-column', 'Postępy']].map(([h, i, l], n) => `<a href="${h}" ${n === tab ? 'aria-current="page"' : ''}>${ic(i)}${l}</a>`).join('');
+  if (p[0] === 'postepy' && !ask) G.saved(myPacks()).then(n => { const e = $('#vst'); if (e && !e.textContent) e.textContent = n >= myPacks().length ? 'Wszystkie nagrania są już w telefonie.' : n ? `W telefonie są nagrania z ${N.plural(n, 'lekcji', 'lekcji', 'lekcji')}.` : ''; });
   const bg = $('.session, .hero'); $('meta[name=theme-color]').content = getComputedStyle(bg || document.body).backgroundColor;
   if (focus) { ($('[data-focus]') || $('h1'))?.focus({ preventScroll: true }); if (!ses || !Q?.fb) scrollTo(0, 0); }
 }
@@ -446,6 +524,13 @@ addEventListener('hashchange', () => { if (skip) skip = false; else render(); })
 
 /* ---------- Zdarzenia ---------- */
 const ACT = {
+  level: b => { setLevel(b.dataset.id); go('#/'); prefetch(); },
+  tok: b => {
+    const box = b.closest('.sen'), w = b.textContent, c = S.cards.find(x => x.d === A1_ID && x.w.toLowerCase() === w.toLowerCase());
+    box.querySelectorAll('.tok').forEach(x => x.classList.toggle('on', x === b));
+    $('.gl', box).innerHTML = `<b lang="en">${esc(w)}:</b> ${esc(b.dataset.m)}`; $('.gl', box).classList.add('on');
+    if (c) speak(c);
+  },
   start: b => start(b.dataset.mode, b.dataset.scope),
   say: b => { const c = S.cards.find(x => x.id === b.dataset.id); G.say(c, langOf(c), b.dataset.kind || 'w', +b.dataset.rate || 1).catch(() => toast('Nie udało się odtworzyć. Połącz się z internetem i spróbuj ponownie.')); if (b.classList.contains('playbig') || b.classList.contains('slow')) $('#ans')?.focus(); },
   quit: () => go(Q?.from || '#/'),
@@ -472,7 +557,7 @@ const ACT = {
   getvoice: async b => {
     b.disabled = true;
     const put = t => { const e = $('#vst'); if (e) e.textContent = t; };
-    const bad = await G.download(G.PACKS, (n, m) => put(`Pobieram: ${n} z ${m} lekcji`));
+    const bad = await G.download(myPacks(), (n, m) => put(`Pobieram: ${n} z ${m} lekcji`));
     put(bad ? 'Część nagrań się nie pobrała. Sprawdź internet i spróbuj ponownie.' : 'Gotowe. Wszystkie nagrania działają bez internetu.'); b.disabled = false;
   },
   export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `fiszki-kopia-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
@@ -484,7 +569,7 @@ document.addEventListener('submit', e => {
   if (f.dataset.form === 'answer') {
     const i = $('#ans'), c = Q.card, L = langOf(c);
     if (!i.value.trim()) { i.focus(); return; }
-    const goal = Q.type === 'cloze' ? target(c) : c.w, pre = Q.type === 'listen' ? '' : target(c).slice(0, 1 + Q.hint);
+    const goal = Q.type === 'cloze' ? target(c) : c.w, pre = Q.type === 'listen' ? '' : start1(target(c), Q.hint);
     let res = N.check(i.value, goal, L, pre);
     if (res === 'no' && goal !== c.w && N.check(i.value, c.w, L, pre) !== 'no') res = 'near'; // dobre słowo, zła forma
     const typedAll = [goal, c.w].some(w => N.check(i.value, w, L) !== 'no');
@@ -518,7 +603,8 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.act === 'toggle') { deck(t.dataset.id).on = t.checked; save(); }
-  if (t.dataset.set) { S.set[t.dataset.set] = t.type === 'checkbox' ? t.checked : /^\d+$/.test(t.value) ? +t.value : t.value; save(); }
+  if (t.dataset.set === 'level') { setLevel(t.value); render(false); prefetch(); toast(`Poziom: ${KURSY[t.value].chip}. Postępy z drugiego kursu są zachowane.`); }
+  else if (t.dataset.set) { S.set[t.dataset.set] = t.type === 'checkbox' ? t.checked : /^\d+$/.test(t.value) ? +t.value : t.value; save(); if (t.dataset.set === 'big') render(false); }
   if (t.id === 'restore' && t.files[0]) {
     try {
       const d = JSON.parse(await t.files[0].text());
@@ -530,7 +616,7 @@ document.addEventListener('change', async e => {
 });
 document.addEventListener('keydown', e => {
   if (Q?.type === 'flash' && Q.flip && /^[1-4]$/.test(e.key)) $(`.g${e.key - 1}`)?.click();
-  else if (Q?.type === 'choice' && !Q.fb && /^[1-4]$/.test(e.key)) $(`.opts [data-i="${e.key - 1}"]`)?.click();
+  else if (['choice', 'hear'].includes(Q?.type) && !Q.fb && /^[1-4]$/.test(e.key)) $(`.opts [data-i="${e.key - 1}"]`)?.click();
 });
 // Nowy dzień po powrocie do aplikacji
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !Q && /^#?\/?$/.test(location.hash)) render(false); });
@@ -541,7 +627,9 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 navigator.storage?.persist?.();
 render(false);
 // Po cichu dociągamy nagrania do powtórek i trzech najbliższych lekcji
-if (!navigator.connection?.saveData) setTimeout(() => {
-  const now = courseNow() || 1;
+function prefetch() {
+  if (navigator.connection?.saveData || !S.set.level) return;
+  const now = courseNow(S.set.level) || 1;
   G.download(G.packsFor(active().filter(c => c.s || (c.l >= now && c.l < now + 3))), null, 2);
-}, 2500);
+}
+setTimeout(prefetch, 2500);

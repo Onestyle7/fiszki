@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as N from '../nauka.js';
 import { starterDecks } from '../data.js';
 import { course } from '../kurs.js';
+import { courseA1, gloss } from '../kurs-a1.js';
 const T = '2026-12-31';
 
 test('odstępy rosną, błąd je zeruje', () => {
@@ -69,4 +70,20 @@ test('kurs: 100 lekcji po 10 haseł, każde z luką, bez dubli', () => {
 test('forma w zdaniu', () => {
   const c = { w: 'come up with', e: 'Who [came up with] it?' };
   assert.deepEqual(N.cloze(c, 'en'), ['Who ', ' it?', 'came up with']); assert.equal(N.sentence(c), 'Who came up with it?');
+});
+test('kurs od zera: 50 lekcji po 10 słów, tłumaczenia zdań i znaczenie każdego słowa', () => {
+  const { lessons, cards } = courseA1();
+  assert.equal(lessons.length, 50); assert.equal(cards.length, 500);
+  lessons.forEach((t, i) => assert.equal(cards.filter(c => c.l === i + 1).length, 10, t));
+  assert.equal(new Set(cards.map(c => c.w.toLowerCase())).size, 500); assert.equal(new Set(cards.map(c => c.t)).size, 500);
+  for (const c of cards) {
+    assert.ok(c.w && c.t && c.e && c.tr, c.id); assert.match(c.e, /^[^\[\]]*\[[^\[\]]+\][^\[\]]*$/, c.w);
+    assert.notEqual(N.check(N.cloze(c, 'en')[2], c.w, 'en'), 'no', c.w);
+    assert.equal(gloss(N.sentence(c)).map(x => x[0]).join(''), N.sentence(c));
+    for (const [x, m] of gloss(N.sentence(c))) if (/[a-z]/i.test(x)) assert.ok(m, `${c.w}: brak znaczenia „${x}”`);
+  }
+});
+test('zwroty w zdaniu zostają razem, wspólne znaczenia są wykrywane', () => {
+  assert.deepEqual(gloss('I get up early.').map(x => x[0]), ['I', ' ', 'get up', ' ', 'early', '.']);
+  assert.deepEqual(N.meanings('zły (zdenerwowany)'), ['zły']); assert.deepEqual(N.meanings('zły, błędny'), ['zły', 'błędny']);
 });

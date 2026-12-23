@@ -82,6 +82,8 @@ export function cloze(card, lang) {
   const m = card.e.match(new RegExp(`(?<!\\p{L})${reEsc(bare)}(?!\\p{L})`, 'iu'));
   return m ? [card.e.slice(0, m.index), card.e.slice(m.index + m[0].length), m[0]] : null;
 }
+// "zły (zdenerwowany)", "zły, błędny" -> wspólne "zły": takich słów nie pokazujemy razem w teście
+export const meanings = t => t.toLowerCase().replace(/\([^)]*\)/g, '').split(/[,;]/).map(x => x.trim()).filter(Boolean);
 export const sentence = c => (c.e || '').replace(/\[([^\]]+)\]/, '$1');
 
 export function parseImport(text) {

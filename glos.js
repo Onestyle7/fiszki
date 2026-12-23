@@ -1,15 +1,16 @@
 // Głos: nagrania z katalogu audio/, a dla własnych słów użytkownika lektor z telefonu.
 // Jedna paczka = jedna lekcja: sklejone pliki MP3, które wycinamy według glos-indeks.js.
-import { INDEKS, BAJTY } from './glos-indeks.js';
+import { INDEKS } from './glos-indeks.js';
 import { course } from './kurs.js';
+import { courseA1 } from './kurs-a1.js';
 import { starterDecks } from './data.js';
 
 const CACHE = 'glos-1';
-export const MB = Math.round(BAJTY / 1e6);
 export const canTTS = 'speechSynthesis' in window;
-const ORIG = new Map([...course().cards, ...starterDecks().cards].map(c => [c.id, c]));
+const ORIG = new Map([...course().cards, ...courseA1().cards, ...starterDecks().cards].map(c => [c.id, c]));
 const packOf = id => id.slice(0, id.lastIndexOf('-')); // c1-12-3 -> c1-12
 export const PACKS = Object.keys(INDEKS);
+export const mb = list => Math.max(1, Math.round(list.reduce((s, p) => s + Math.max(...Object.values(INDEKS[p]).map(x => x[2])), 0) / 1e6));
 
 // Nagranie pasuje tylko do niezmienionego tekstu
 export const hasRec = (c, kind = 'w') => !!INDEKS[packOf(c.id)]?.[c.id.slice(c.id.lastIndexOf('-') + 1)] && ORIG.get(c.id)?.[kind] === c[kind];
@@ -34,9 +35,10 @@ function pack(p) {
 }
 export const preload = cards => Promise.allSettled([...new Set(cards.filter(c => hasRec(c)).map(c => packOf(c.id)))].map(pack));
 
-export async function saved() {
+export async function saved(list) {
   const c = await store(); if (!c) return 0;
-  return (await c.keys()).filter(r => r.url.endsWith('.bin')).length;
+  const have = new Set((await c.keys()).map(r => r.url.split('/').pop()));
+  return list.filter(p => have.has(p + '.bin')).length;
 }
 // Pobiera kilka paczek naraz; zwraca liczbę tych, których nie udało się pobrać
 export async function download(list, onStep, threads = 6) {
