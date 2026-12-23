@@ -45,7 +45,10 @@ export async function download(list, onStep, threads = 6) {
   const worker = async () => {
     for (let p; (p = todo.shift());) {
       const url = `audio/${p}.bin`;
-      try { if (!await c.match(url)) { const r = await fetch(url); if (!r.ok) throw 0; await c.put(url, r); } } catch { bad++; }
+      for (let t = 1; ; t++) { // słaby zasięg: trzy próby
+        try { if (!await c.match(url)) { const r = await fetch(url); if (!r.ok) throw 0; await c.put(url, r); } break; }
+        catch { if (t === 3) { bad++; break; } await new Promise(ok => setTimeout(ok, 800 * t)); }
+      }
       onStep?.(++n, list.length);
     }
   };
