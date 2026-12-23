@@ -1,0 +1,466 @@
+import { ICONS } from './icons.js';
+import { starterDecks } from './data.js';
+import * as N from './nauka.js';
+
+/* ---------- Dane ---------- */
+const KEY = 'fiszki-v1';
+const DEFAULTS = { perDay: 10, size: 10, front: 'word', auto: true };
+let S = load();
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && valid(d)) return { ...d, set: { ...DEFAULTS, ...d.set } };
+  } catch { /* uszkodzony zapis: zaczynamy od talii startowych */ }
+  return { ...starterDecks(), days: {}, set: { ...DEFAULTS } };
+}
+function valid(d) {
+  return Array.isArray(d.decks) && Array.isArray(d.cards) && d.days && typeof d.days === 'object' &&
+    d.decks.every(k => typeof k.id === 'string' && typeof k.name === 'string') &&
+    d.cards.every(c => typeof c.id === 'string' && typeof c.w === 'string' && typeof c.t === 'string' && (!c.s || typeof c.s.due === 'string'));
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch { toast('Nie udało się zapisać. Zwolnij miejsce w telefonie i zrób kopię w Postępach.'); }
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const today = () => N.dayKey();
+const deck = id => S.decks.find(d => d.id === id);
+const inDeck = id => S.cards.filter(c => c.d === id);
+const active = () => S.cards.filter(c => deck(c.d)?.on);
+const day = () => (S.days[today()] ??= { n: 0, ok: 0, new: 0 });
+const langOf = c => deck(c.d)?.lang || 'en';
+
+const LANGS = { en: 'angielski', de: 'niemiecki', es: 'hiszpański', fr: 'francuski', it: 'włoski', pt: 'portugalski', nl: 'niderlandzki', sv: 'szwedzki', no: 'norweski', cs: 'czeski', uk: 'ukraiński' };
+const COLORS = 6;
+const words = n => N.plural(n, 'słowo', 'słowa', 'słów');
+
+function dailyPool() {
+  const t = today(), a = active();
+  const due = a.filter(c => N.isDue(c, t));
+  const left = Math.max(0, S.set.perDay - (S.days[t]?.new || 0));
+  return { due, fresh: a.filter(c => !c.s), left };
+}
+const dailyCount = () => { const p = dailyPool(); return p.due.length + Math.min(p.left, p.fresh.length); };
+
+/* ---------- Pomocnicze ---------- */
+const $ = (q, r = document) => r.querySelector(q);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
+// Rysujemy od razu, w tym samym dotknięciu: inaczej iPhone nie otworzy klawiatury i nie odtworzy głosu.
+let skip = false;
+const go = h => { if (location.hash !== h) { skip = true; location.hash = h; } render(); };
+
+let toastT, undo;
+function toast(msg, onUndo) {
+  undo = onUndo;
+  $('#toast').innerHTML = `<div class="toast"><span>${esc(msg)}</span>${onUndo ? '<button data-act="undo">Cofnij</button>' : ''}</div>`;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { $('#toast').innerHTML = ''; }, onUndo ? 7000 : 4000);
+}
+
+const canSpeak = 'speechSynthesis' in window;
+if (canSpeak) speechSynthesis.getVoices();
+function speak(text, lang, rate = .92) {
+  if (!canSpeak) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  const vs = speechSynthesis.getVoices().filter(v => v.lang.toLowerCase().startsWith(lang));
+  u.voice = vs.find(v => v.default) || vs.find(v => /^(en-(gb|us)|de-de|es-es|fr-fr|it-it|pt-pt)/i.test(v.lang)) || vs[0] || null;
+  u.lang = u.voice?.lang || lang;
+  u.rate = rate;
+  speechSynthesis.speak(u);
+}
+const sayBtn = (text, lang, cls = '') => canSpeak
+  ? `<button type="button" class="say ${cls}" data-act="say" data-text="${esc(text)}" data-lang="${lang}" aria-label="Odsłuchaj">${ic('volume-2')}</button>` : '';
+
+/* ---------- Tryby ---------- */
+const MODES = {
+  type: ['pencil-line', 'Zgadnij z opisu'],
+  flash: ['layers', 'Fiszki'],
+  choice: ['list-checks', 'Test wyboru'],
+  listen: ['headphones', 'Ze słuchu'],
+  cloze: ['text-cursor-input', 'Luka w zdaniu'],
+  match: ['shuffle', 'Pary na czas'],
+};
+const modeOn = m => m !== 'listen' || canSpeak;
+const modeButtons = scope => `<div class="modes">${Object.entries(MODES).filter(([m]) => modeOn(m)).map(([m, [i, l]]) =>
+  `<button data-act="start" data-mode="${m}" data-scope="${esc(scope)}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
+
+/* ---------- Ekrany ---------- */
+function vHome() {
+  const n = dailyCount(), st = N.streak(S.days, today()), size = Math.min(n, S.set.size), done = S.days[today()]?.n || 0;
+  const any = active().length;
+  let hero;
+  if (!any) hero = `<h1 tabindex="-1">Brak słów do nauki</h1><p>Włącz talię albo dodaj własne słowa.</p><a class="btn" href="#/talie">Przejdź do talii</a>`;
+  else if (n) hero = `<h1 tabindex="-1"><b>${n}</b> ${N.plural(n, 'słowo', 'słowa', 'słów').replace(/^\d+ /, '')} na dziś</h1>
+    <button class="btn big" data-act="start" data-mode="mix" data-scope="">Zacznij: ${words(size)}</button>`;
+  else hero = `<h1 tabindex="-1">Na dziś gotowe</h1><p>Kolejne słowa wrócą jutro. Możesz też poćwiczyć ponad plan.</p>
+    <button class="btn big" data-act="start" data-mode="extra" data-scope="">Ćwicz dalej</button>`;
+  return `<header class="hero"><div class="in">
+      <div class="herotop"><span class="brand">Fiszki</span><span class="streak">${ic('flame')}${st ? N.plural(st, 'dzień', 'dni', 'dni') + ' z rzędu' : 'Zacznij serię dziś'}</span></div>
+      ${hero}
+      <p class="done">${done ? `Dzisiaj ${N.plural(done, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')}, w tym ${S.days[today()].ok} dobrych` : 'Krótka sesja miesza różne ćwiczenia'}</p>
+    </div></header>
+    <div class="in body">
+      ${installHint()}
+      ${any ? `<section><h2>Wybierz jedno ćwiczenie</h2>${modeButtons('')}</section>` : ''}
+    </div>`;
+}
+
+const deckRow = d => {
+  const cs = inDeck(d.id), k = cs.filter(c => N.status(c) === 'known').length, l = cs.filter(c => N.status(c) === 'learning').length;
+  return `<li><a class="deck" href="#/talia/${encodeURIComponent(d.id)}"><span class="chip c${d.color % COLORS}">${esc(d.lang)}</span>
+    <span class="dn"><b>${esc(d.name)}</b><small>${words(cs.length)}${l ? `, w nauce ${l}` : ''}${k ? `, opanowane ${k}` : ''}${d.on ? '' : ', wyłączona'}</small></span>${ic('chevron-right')}</a></li>`;
+};
+function vDecks() {
+  return `<div class="in body page"><div class="head"><h1 tabindex="-1">Talie</h1><a class="btn small" href="#/nowa-talia">${ic('plus')}Nowa talia</a></div>
+    ${S.decks.length ? `<ul class="list">${S.decks.map(deckRow).join('')}</ul>` : '<p class="empty">Nie masz jeszcze talii. Utwórz pierwszą i wklej do niej listę słów.</p>'}</div>`;
+}
+
+const back = (h, l) => `<a class="back" href="${h}">${ic('arrow-left')}${esc(l)}</a>`;
+const ST = { new: 'nowe', learning: 'w nauce', known: 'opanowane' };
+const wordRow = c => `<li><a class="word" href="#/talia/${encodeURIComponent(c.d)}/slowo/${encodeURIComponent(c.id)}"><span class="dn"><b>${esc(c.w)}</b><small>${esc(c.t)}</small></span><span class="st ${N.status(c)}">${ST[N.status(c)]}</span></a></li>`;
+function vDeck(id) {
+  const d = deck(id); if (!d) return vMissing();
+  const cs = inDeck(id), h = `#/talia/${encodeURIComponent(id)}`;
+  return `<div class="in body page">${back('#/talie', 'Talie')}
+    <div class="head"><h1 tabindex="-1">${esc(d.name)}</h1><a class="link" href="${h}/edytuj">Edytuj</a></div>
+    <label class="check"><input type="checkbox" data-act="toggle" data-id="${esc(id)}" ${d.on ? 'checked' : ''}><span>Dodawaj te słowa do codziennej nauki</span></label>
+    ${cs.length ? `<section><h2>Ćwicz tę talię</h2>${modeButtons(id)}</section>` : ''}
+    <section><div class="head"><h2>${words(cs.length)}</h2><div class="acts"><a class="btn small quiet" href="${h}/import">Wklej listę</a><a class="btn small" href="${h}/slowo/nowe">${ic('plus')}Dodaj</a></div></div>
+    ${cs.length > 8 ? '<input type="search" id="find" placeholder="Szukaj słowa" aria-label="Szukaj słowa">' : ''}
+    ${cs.length ? `<ul class="list" id="wl">${cs.map(wordRow).join('')}</ul><p class="empty" id="nf" hidden>Nie ma takiego słowa w tej talii.</p>` : '<p class="empty">Talia jest pusta. Najszybciej wypełnisz ją, wklejając listę z notatek lub Quizleta.</p>'}</section></div>`;
+}
+const vMissing = () => `<div class="in body page">${back('#/', 'Nauka')}<h1 tabindex="-1">Nie ma już tego ekranu</h1><p>Talia lub słowo zostały usunięte.</p></div>`;
+
+const field = (id, label, v, o = {}) => `<div class="field"><label for="${id}">${label}</label>${o.area
+  ? `<textarea id="${id}" name="${id}" rows="2">${esc(v)}</textarea>` : `<input id="${id}" name="${id}" value="${esc(v)}" ${o.req ? 'required' : ''} autocomplete="off" autocapitalize="off">`}${o.hint ? `<small>${o.hint}</small>` : ''}</div>`;
+function vWord(id, cid) {
+  const d = deck(id), c = cid === 'nowe' ? {} : S.cards.find(x => x.id === cid);
+  if (!d || !c) return vMissing();
+  return `<div class="in body page">${back(`#/talia/${encodeURIComponent(id)}`, d.name)}<h1 tabindex="-1">${c.id ? 'Edytuj słowo' : 'Nowe słowo'}</h1>
+    <form data-form="word" data-deck="${esc(id)}" data-id="${esc(c.id || '')}">
+    ${field('w', 'Słowo', c.w, { req: 1 })}${field('t', 'Tłumaczenie', c.t, { req: 1 })}
+    ${field('x', 'Opis (opcjonalnie)', c.x, { area: 1, hint: 'Zobaczysz go w ćwiczeniu „Zgadnij z opisu”. Bez opisu pokażę tłumaczenie.' })}
+    ${field('e', 'Przykładowe zdanie (opcjonalnie)', c.e, { area: 1, hint: 'Użyj w nim słowa w tej samej formie. Powstanie z niego ćwiczenie z luką.' })}
+    <button class="btn">${c.id ? 'Zapisz zmiany' : 'Dodaj słowo'}</button>
+    ${c.id ? `<button type="button" class="danger" data-act="delword" data-id="${esc(c.id)}">${ic('trash-2')}Usuń słowo</button>` : ''}</form></div>`;
+}
+function vDeckForm(id) {
+  const d = id ? deck(id) : { name: '', lang: 'en' }; if (!d) return vMissing();
+  return `<div class="in body page">${id ? back(`#/talia/${encodeURIComponent(id)}`, d.name) : back('#/talie', 'Talie')}<h1 tabindex="-1">${id ? 'Edytuj talię' : 'Nowa talia'}</h1>
+    <form data-form="deck" data-id="${esc(id || '')}">${field('name', 'Nazwa', d.name, { req: 1 })}
+    <div class="field"><label for="lang">Język</label><select id="lang" name="lang">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${k === d.lang ? 'selected' : ''}>${l}</option>`).join('')}</select><small>Od niego zależy głos lektora.</small></div>
+    <button class="btn">${id ? 'Zapisz zmiany' : 'Utwórz talię'}</button>
+    ${id ? `<button type="button" class="danger" data-act="deldeck" data-id="${esc(id)}">${ic('trash-2')}Usuń talię</button>` : ''}</form></div>`;
+}
+function vImport(id) {
+  const d = deck(id); if (!d) return vMissing();
+  return `<div class="in body page">${back(`#/talia/${encodeURIComponent(id)}`, d.name)}<h1 tabindex="-1">Wklej listę</h1>
+    <p>Jedno słowo w wierszu. Kolejność: słowo, tłumaczenie, opis, zdanie. Dwa ostatnie możesz pominąć.</p>
+    <form data-form="import" data-deck="${esc(id)}"><div class="field"><label for="txt">Lista słów</label>
+    <textarea id="txt" name="txt" rows="9" placeholder="dog - pies&#10;cat; kot; an animal that says meow; My cat is black." autocapitalize="off"></textarea><small id="cnt" role="status">Oddzielaj średnikiem, tabulatorem albo myślnikiem ze spacjami.</small></div>
+    <button class="btn">Dodaj do talii</button></form></div>`;
+}
+
+function vProgress() {
+  const t = today(), a = S.cards, by = k => a.filter(c => N.status(c) === k).length;
+  const wk = Array.from({ length: 7 }, (_, i) => N.addDays(t, i - 6));
+  const hard = a.filter(c => c.s?.lapses).sort((x, y) => y.s.lapses - x.s.lapses).slice(0, 5);
+  const opt = (id, label, vals, cur) => `<div class="row"><label for="${id}">${label}</label><select id="${id}" data-set="${id}">${vals.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+  return `<div class="in body page"><h1 tabindex="-1">Postępy</h1>
+    <section><h2>Ostatnie 7 dni</h2><ol class="week">${wk.map(k => { const n = S.days[k]?.n || 0, [y, m, dd] = k.split('-').map(Number);
+      return `<li class="${n ? 'on' : ''}"><span>${new Date(y, m - 1, dd).toLocaleDateString('pl-PL', { weekday: 'short' }).replace('.', '')}</span><b>${n}</b></li>`; }).join('')}</ol><p class="note">Liczba odpowiedzi każdego dnia.</p></section>
+    <section><h2>Twoje słowa</h2><dl class="stats"><div><dt>Opanowane</dt><dd>${by('known')}</dd></div><div><dt>W nauce</dt><dd>${by('learning')}</dd></div><div><dt>Nowe</dt><dd>${by('new')}</dd></div></dl><p class="note">Słowo jest opanowane, gdy wraca nie częściej niż co 3 tygodnie.</p></section>
+    ${hard.length ? `<section><h2>Sprawiają kłopot</h2><ul class="list">${hard.map(wordRow).join('')}</ul></section>` : ''}
+    <section><h2>Ustawienia</h2>${opt('perDay', 'Nowe słowa dziennie', [0, 5, 10, 15, 20, 30].map(v => [v, v]), S.set.perDay)}
+      ${opt('size', 'Słowa w sesji', [5, 10, 15, 20].map(v => [v, v]), S.set.size)}
+      ${opt('front', 'Przód fiszki', [['word', 'słowo'], ['trans', 'tłumaczenie']], S.set.front)}
+      <label class="check"><input type="checkbox" data-set="auto" ${S.set.auto ? 'checked' : ''}><span>Czytaj słowa na głos</span></label></section>
+    <section><h2>Kopia zapasowa</h2><p>Dane są tylko w tym telefonie lub przeglądarce. Pobierz kopię, żeby przenieść je dalej.</p>
+      <div class="acts"><button class="btn small quiet" data-act="export">${ic('download')}Pobierz kopię</button><label class="btn small quiet filebtn">${ic('upload')}Wczytaj kopię<input type="file" id="restore" accept=".json,application/json"></label></div></section>
+    ${standalone() ? '' : `<section><h2>Instalacja na telefonie</h2>${installText()}</section>`}</div>`;
+}
+
+/* ---------- Instalacja ---------- */
+let prompt;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = isIOS || /Android/.test(navigator.userAgent);
+const installText = () => prompt ? '<p>Działa jak zwykła aplikacja, także bez internetu.</p><button class="btn small" data-act="install">Zainstaluj</button>'
+  : isIOS ? '<p>W Safari dotknij przycisku Udostępnij, a potem „Do ekranu początkowego”.</p>'
+  : '<p>iPhone: w Safari dotknij Udostępnij, potem „Do ekranu początkowego”. Android: w Chrome otwórz menu i wybierz „Zainstaluj aplikację”.</p>';
+const installHint = () => standalone() || !isMobile || S.set.hideInstall ? ''
+  : `<aside class="tip"><div><b>Dodaj Fiszki do ekranu telefonu</b>${installText()}</div><button class="iconbtn" data-act="hidetip" aria-label="Ukryj wskazówkę">${ic('x')}</button></aside>`;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; if (!Q) render(false); });
+
+/* ---------- Sesja ---------- */
+let Q = null;
+
+function pick(mode, scope) {
+  const t = today(), pool = scope ? inDeck(scope) : active(), size = S.set.size;
+  if (mode === 'mix') {
+    const p = dailyPool(), due = N.shuffle(p.due).slice(0, size);
+    return [...due, ...N.shuffle(p.fresh).slice(0, Math.min(p.left, size - due.length))];
+  }
+  let ok = pool;
+  if (mode === 'cloze') ok = pool.filter(c => N.cloze(c, langOf(c)));
+  if (mode === 'extra') { const seen = ok.filter(c => c.s); if (seen.length >= 4) ok = seen; }
+  const rank = c => N.isDue(c, t) ? 0 : c.s ? 1 : 2;
+  return N.shuffle(ok).sort((a, b) => rank(a) - rank(b)).slice(0, mode === 'match' ? 6 : size);
+}
+function options(c) {
+  const seen = new Set([c.t.toLowerCase()]), out = [];
+  for (const x of [...N.shuffle(inDeck(c.d)), ...N.shuffle(S.cards.filter(y => y.d !== c.d && langOf(y) === langOf(c)))]) {
+    const k = x.t.toLowerCase();
+    if (x.w.toLowerCase() === c.w.toLowerCase() || seen.has(k)) continue;
+    seen.add(k); out.push(x.t);
+    if (out.length === 3) break;
+  }
+  return out.length ? N.shuffle([c.t, ...out]) : null;
+}
+function typeFor(c) {
+  if (!c.s) return 'intro';
+  const r = c.s.reps, can = ['type', ...(N.cloze(c, langOf(c)) ? ['cloze'] : []), ...(canSpeak ? ['listen'] : [])];
+  if (r <= 1) return 'choice';
+  if (r === 2) return 'type';
+  return N.shuffle([...can, 'flash'])[0];
+}
+
+function start(mode, scope) {
+  const cards = pick(mode, scope);
+  if (!cards.length || (mode === 'match' && new Set(cards.map(c => c.t)).size < 3)) {
+    toast(mode === 'cloze' ? 'Żadne słowo nie ma zdania z luką. Dodaj przykładowe zdania.' : mode === 'match' ? 'Do par potrzebne są co najmniej 3 słowa.' : 'Brak słów do ćwiczenia.');
+    return;
+  }
+  Q = { mode, scope, from: scope ? `#/talia/${encodeURIComponent(scope)}` : '#/', total: cards.length, done: new Set(), first: new Map(), tries: {}, cards, end: false };
+  if (mode === 'match') startMatch(cards);
+  else { Q.items = cards.map(c => ({ id: c.id, type: mode === 'mix' || mode === 'extra' ? typeFor(c) : mode })); step(); }
+  go('#/sesja');
+  autoSay();
+}
+function step() {
+  Q.fb = null; Q.flip = false; Q.hint = 0; Q.trans = false; Q.val = '';
+  let it;
+  while ((it = Q.items.shift())) { Q.card = S.cards.find(c => c.id === it.id); if (Q.card) break; }
+  if (!it) { Q.end = true; return; }
+  Q.type = it.type;
+  if (Q.type === 'choice' && !(Q.opts = options(Q.card))) Q.type = 'flash';
+  if (Q.type === 'cloze' && !N.cloze(Q.card, langOf(Q.card))) Q.type = 'type';
+}
+function autoSay() {
+  if (!Q || Q.end || Q.mode === 'match') return;
+  if (Q.type === 'listen' && !Q.fb) speak(Q.card.w, langOf(Q.card));
+  else if (S.set.auto && (Q.fb || Q.type === 'intro' || Q.type === 'choice' || (Q.type === 'flash' && (S.set.front === 'word' ? !Q.flip : Q.flip)))) speak(Q.card.w, langOf(Q.card));
+}
+function record(c, grade) {
+  const d = day();
+  d.n++; if (grade) d.ok++;
+  if (!c.s) d.new++;
+  c.s = N.schedule(c.s, grade, today());
+  if (!Q.first.has(c.id)) Q.first.set(c.id, grade > 0);
+  if (grade || (Q.tries[c.id] = (Q.tries[c.id] || 0) + 1) > 2) Q.done.add(c.id);
+  else Q.items.splice(Math.min(3, Q.items.length), 0, { id: c.id, type: Q.type });
+  save();
+}
+function next() {
+  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: 'choice' });
+  else record(Q.card, Q.fb ? Q.fb.grade : 0);
+  step(); show();
+}
+function answer(res, given) {
+  Q.fb = { res, given, grade: res === 'no' ? 0 : res === 'near' || Q.hint || Q.trans ? 1 : 2 };
+  show();
+}
+function show() { render(); autoSay(); }
+
+const shell = (inner, prog) => {
+  const c = Q.card ? deck(Q.card.d)?.color ?? 0 : 0;
+  return `<div class="session c${c % COLORS}"><div class="in"><div class="bar"><button class="iconbtn" data-act="quit" aria-label="Zakończ sesję">${ic('x')}</button>
+    <progress value="${prog[0]}" max="${prog[1]}" aria-label="Postęp sesji"></progress><span class="num">${prog[0]} z ${prog[1]}</span></div>${inner}</div></div>`;
+};
+const example = c => c.e ? `<p class="ex">${esc(c.e)}</p>` : '';
+
+function feedback() {
+  const c = Q.card, f = Q.fb, T = { ok: 'Dobrze', near: 'Prawie, sprawdź pisownię', no: 'Jeszcze nie' };
+  return `<div class="fb ${f.res}" role="status"><h2>${ic(f.res === 'no' ? 'x' : 'check')}${f.over ? 'Zaliczone' : T[f.res]}</h2>
+    ${f.given && f.res !== 'ok' && !f.over ? `<p>Twoja odpowiedź: ${esc(f.given)}</p>` : ''}
+    <p class="ans"><b>${esc(c.w)}</b>${sayBtn(c.w, langOf(c))}</p><p>${esc(c.t)}</p>${example(c)}</div>
+    <button class="btn big" data-act="next" data-focus>Dalej</button>
+    ${f.res === 'no' && Q.type !== 'choice' ? '<button class="ghost" data-act="override">Moja odpowiedź też pasuje</button>' : ''}`;
+}
+const inputForm = (prefix, tools = '', rest = '') => `<form data-form="answer" autocomplete="off"><div class="ansbox">${prefix ? `<span class="pre" aria-hidden="true">${esc(prefix).replace(/ /g, '&nbsp;')}</span>` : ''}
+  <input id="ans" data-focus value="${esc(Q.val)}" aria-label="${prefix ? `Dopisz resztę słowa. Początek: ${esc(prefix)}` : 'Wpisz słowo'}" placeholder="${prefix ? esc(rest.replace(/[^\s'-]/g, '_')) : 'wpisz słowo'}" ${prefix ? 'class="rest"' : ''} autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done"></div>
+  <button class="btn big">Sprawdź</button><div class="tools">${tools}<button type="button" class="ghost" data-act="dunno">Nie wiem</button></div></form>`;
+
+function vSession() {
+  if (!Q) { queueMicrotask(() => location.replace('#/')); return ''; }
+  if (Q.end) return vSummary();
+  if (Q.mode === 'match') return vMatch();
+  const c = Q.card, L = langOf(c), prog = [Q.done.size, Q.total];
+  const bare = N.splitArticle(c.w, L)[1];
+  let h;
+  if (Q.type === 'intro') h = `<p class="task">Nowe słowo</p><div class="card"><p class="w"><b>${esc(c.w)}</b>${sayBtn(c.w, L)}</p><p class="tr">${esc(c.t)}</p>${c.x ? `<p>${esc(c.x)}</p>` : ''}${example(c)}</div><button class="btn big" data-act="next" data-focus>Dalej, zapytaj mnie za chwilę</button>`;
+  if (Q.type === 'flash') {
+    const wf = S.set.front === 'word', face = f => f === 'w' ? `<p class="w"><b lang="${L}">${esc(c.w)}</b></p>` : `<p class="w"><b>${esc(c.t)}</b></p>`;
+    h = `<p class="task">${Q.flip ? 'Jak poszło?' : 'Przypomnij sobie, potem odwróć'}</p>
+      <div class="flip ${Q.flip ? 'on' : ''}"><div class="side front" ${Q.flip ? 'inert' : ''}><button class="card" data-act="flip" data-focus>${face(wf ? 'w' : 't')}<span class="turn">Dotknij, żeby odwrócić</span></button></div>
+      <div class="side rear" ${Q.flip ? '' : 'inert'}><div class="card">${face(wf ? 't' : 'w')}<p>${esc(wf ? c.w : c.t)}</p>${c.x ? `<p>${esc(c.x)}</p>` : ''}${example(c)}</div></div></div>
+      ${Q.flip ? `<div class="grades">${['Nie wiem', 'Trudne', 'Umiem', 'Łatwe'].map((l, g) => { const s = N.schedule(c.s, g, today()), d = s.iv;
+        return `<button class="g${g}" data-act="grade" data-g="${g}"><b>${l}</b><small>${g ? N.plural(d, 'dzień', 'dni', 'dni') : 'za chwilę'}</small></button>`; }).join('')}</div>` : `<div class="tools">${wf ? sayBtn(c.w, L, 'wide') : ''}</div>`}`;
+  }
+  if (Q.type === 'choice') h = `<p class="task">Co to znaczy?</p><div class="card short"><p class="w"><b>${esc(c.w)}</b>${sayBtn(c.w, L)}</p></div>
+      ${Q.fb ? feedback() : `<div class="opts">${Q.opts.map((o, i) => `<button data-act="opt" data-i="${i}">${esc(o)}</button>`).join('')}</div>`}`;
+  if (Q.type === 'type') {
+    const pre = bare.slice(0, 1 + Q.hint), len = bare.replace(/[\s'-]/g, '').length, ws = bare.split(/\s+/).length;
+    h = `<p class="task">Jakie to słowo?</p><div class="card short"><p class="desc">${esc(c.x || c.t)}</p>${c.x && Q.trans && !Q.fb ? `<p class="tr">${esc(c.t)}</p>` : ''}<p class="len">${ws > 1 ? words(ws) + ', ' : ''}${N.plural(len, 'litera', 'litery', 'liter')}</p></div>
+      ${Q.fb ? feedback() : inputForm(pre, `${pre.length < bare.length ? `<button type="button" class="ghost" data-act="hint">${ic('lightbulb')}Kolejna litera</button>` : ''}${c.x && !Q.trans ? '<button type="button" class="ghost" data-act="trans">Tłumaczenie</button>' : ''}`, bare.slice(pre.length))}`;
+  }
+  if (Q.type === 'listen') h = `<p class="task">Zapisz, co słyszysz</p><div class="card short listen">${Q.fb ? '' : `<button type="button" class="playbig" data-act="say" data-text="${esc(c.w)}" data-lang="${L}">${ic('volume-2')}Odtwórz</button><button type="button" class="slow" data-act="say" data-rate=".55" data-text="${esc(c.w)}" data-lang="${L}">Wolniej</button>`}</div>${Q.fb ? feedback() : inputForm('')}`;
+  if (Q.type === 'cloze') {
+    const [a, b] = N.cloze(c, L);
+    h = `<p class="task">Uzupełnij zdanie</p><div class="card short"><p class="desc">${esc(a)}<span class="gap">${Q.fb ? esc(bare) : '<span class="sr">luka</span>'}</span>${esc(b)}</p>${Q.fb ? '' : `<p class="len">${esc(c.t)}</p>`}</div>${Q.fb ? feedback() : inputForm('')}`;
+  }
+  return shell(h, prog);
+}
+
+function vSummary() {
+  if (Q.mode === 'match') {
+    const s = Math.round((Q.t1 - Q.t0) / 1000);
+    return `<div class="session c0"><div class="in sum"><h1 tabindex="-1">Wszystkie pary w ${N.plural(s, 'sekundę', 'sekundy', 'sekund')}</h1><p>${Q.miss ? N.plural(Q.miss, 'pomyłka', 'pomyłki', 'pomyłek') : 'Bez żadnej pomyłki'}. Pary to rozgrzewka i nie zmieniają terminów powtórek.</p>
+    <button class="btn big" data-act="start" data-mode="match" data-scope="${esc(Q.scope)}" data-focus>Jeszcze raz</button><button class="ghost" data-act="quit">Zakończ</button></div></div>`;
+  }
+  const ok = [...Q.first.values()].filter(Boolean).length, bad = [...Q.first].filter(([, v]) => !v).map(([id]) => S.cards.find(c => c.id === id)).filter(Boolean);
+  const left = Q.mode === 'mix' ? dailyCount() : 0;
+  return `<div class="session c0"><div class="in sum"><h1 tabindex="-1">${ok} z ${Q.first.size} za pierwszym razem</h1>
+    <p>${Q.mode === 'mix' && !left ? 'To wszystko na dziś. Reszta wróci wtedy, kiedy zaczniesz ją zapominać.' : 'Postęp jest zapisany.'}</p>
+    ${bad.length ? `<div class="card short bad"><h2>Wrócą szybciej</h2><ul>${bad.map(c => `<li><b>${esc(c.w)}</b> ${esc(c.t)}</li>`).join('')}</ul></div>` : ''}
+    ${left ? `<button class="btn big" data-act="start" data-mode="mix" data-scope="" data-focus>Jeszcze ${words(Math.min(left, S.set.size))}</button>` : Q.mode === 'mix' ? '' : `<button class="btn big" data-act="start" data-mode="${Q.mode}" data-scope="${esc(Q.scope)}" data-focus>Następna sesja</button>`}
+    <button class="${Q.mode === 'mix' && !left ? 'btn big' : 'ghost'}" data-act="quit">Zakończ</button></div></div>`;
+}
+
+/* ---------- Pary ---------- */
+function startMatch(cards) {
+  const seen = new Set(), cs = cards.filter(c => !seen.has(c.t) && !seen.has(c.w) && seen.add(c.t) && seen.add(c.w));
+  Object.assign(Q, { cards: cs, total: cs.length, L: N.shuffle(cs), R: N.shuffle(cs), hit: new Set(), sel: null, miss: 0, t0: Date.now(), wrong: null });
+}
+function vMatch() {
+  const b = (c, side) => { const k = side + c.id, on = Q.sel === k, off = Q.hit.has(c.id);
+    return `<button data-act="pair" data-side="${side}" data-id="${esc(c.id)}" class="${on ? 'on' : ''} ${Q.wrong?.includes(k) ? 'wrong' : ''}" aria-pressed="${on}" ${off ? 'disabled' : ''}>${esc(side === 'l' ? c.w : c.t)}</button>`; };
+  return shell(`<p class="task">Połącz słowo z tłumaczeniem</p><div class="pairs"><div>${Q.L.map(c => b(c, 'l')).join('')}</div><div>${Q.R.map(c => b(c, 'r')).join('')}</div></div>`, [Q.hit.size, Q.total]);
+}
+function pair(side, id) {
+  const k = side + id; Q.wrong = null;
+  if (!Q.sel || Q.sel[0] === side) Q.sel = Q.sel === k ? null : k;
+  else {
+    const o = Q.sel; Q.sel = null;
+    const ok = o.slice(1) === id, d = day(); d.n++; if (ok) d.ok++;
+    if (ok) { Q.hit.add(id); if (S.set.auto) { const c = S.cards.find(x => x.id === id); speak(c.w, langOf(c)); } }
+    else { Q.miss++; Q.wrong = [o, k]; }
+    save();
+    if (Q.hit.size === Q.total) { Q.end = true; Q.t1 = Date.now(); }
+  }
+  render(Q.end);
+  if (!Q.end) [...document.querySelectorAll('.pairs button')].find(b => b.dataset.side === side && b.dataset.id === id)?.focus({ preventScroll: true });
+}
+
+/* ---------- Router ---------- */
+function render(focus = true) {
+  const p = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+  const ses = p[0] === 'sesja';
+  if (!ses && Q) { Q = null; if (canSpeak) speechSynthesis.cancel(); }
+  const v = ses ? vSession() : p[0] === 'talie' ? vDecks() : p[0] === 'nowa-talia' ? vDeckForm() : p[0] === 'postepy' ? vProgress()
+    : p[0] === 'talia' ? (p[2] === 'slowo' ? vWord(p[1], p[3]) : p[2] === 'import' ? vImport(p[1]) : p[2] === 'edytuj' ? vDeckForm(p[1]) : vDeck(p[1])) : vHome();
+  $('#app').innerHTML = v;
+  document.body.classList.toggle('insession', ses);
+  const tab = p[0] === 'postepy' ? 2 : /^(tali|nowa)/.test(p[0]) ? 1 : 0;
+  $('#nav').innerHTML = ses ? '' : [['#/', 'house', 'Nauka'], ['#/talie', 'layers', 'Talie'], ['#/postepy', 'chart-no-axes-column', 'Postępy']].map(([h, i, l], n) => `<a href="${h}" ${n === tab ? 'aria-current="page"' : ''}>${ic(i)}${l}</a>`).join('');
+  const bg = $('.session, .hero'); $('meta[name=theme-color]').content = getComputedStyle(bg || document.body).backgroundColor;
+  if (focus) { ($('[data-focus]') || $('h1'))?.focus({ preventScroll: true }); if (!ses || !Q?.fb) scrollTo(0, 0); }
+}
+addEventListener('hashchange', () => { if (skip) skip = false; else render(); });
+
+/* ---------- Zdarzenia ---------- */
+const ACT = {
+  start: b => start(b.dataset.mode, b.dataset.scope),
+  say: b => { speak(b.dataset.text, b.dataset.lang, +b.dataset.rate || .92); if (b.classList.contains('playbig') || b.classList.contains('slow')) $('#ans')?.focus(); },
+  quit: () => go(Q?.from || '#/'),
+  next: () => next(),
+  flip: () => { Q.flip = true; const f = $('.flip'); f.classList.add('on'); setTimeout(() => { if (Q?.flip && Q.type === 'flash') { render(false); $('.g2')?.focus({ preventScroll: true }); } }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 330); if (S.set.front !== 'word') autoSay(); },
+  grade: b => { Q.fb = { grade: +b.dataset.g }; record(Q.card, Q.fb.grade); step(); show(); },
+  opt: b => { const o = Q.opts[+b.dataset.i]; answer(o === Q.card.t ? 'ok' : 'no', o); },
+  dunno: () => answer('no', ''),
+  override: () => { Q.fb = { ...Q.fb, res: 'ok', over: true, grade: 1 }; render(); },
+  trans: () => { Q.val = $('#ans').value; Q.trans = true; render(); },
+  hint: () => {
+    const bare = N.splitArticle(Q.card.w, langOf(Q.card))[1], v = bare.slice(0, 1 + Q.hint) + $('#ans').value;
+    let n = 0; while (n < v.length && v[n].toLowerCase() === bare[n]?.toLowerCase()) n++;
+    Q.hint = Math.min(n, bare.length - 1); if (bare[Q.hint] === ' ') Q.hint++;
+    Q.val = ''; render();
+  },
+  pair: b => pair(b.dataset.side, b.dataset.id),
+  delword: b => { const c = S.cards.find(x => x.id === b.dataset.id), i = S.cards.indexOf(c); S.cards.splice(i, 1); save(); go(`#/talia/${encodeURIComponent(c.d)}`); toast(`Usunięto „${c.w}”.`, () => S.cards.splice(i, 0, c)); },
+  deldeck: b => { const id = b.dataset.id, old = { decks: S.decks, cards: S.cards }, d = deck(id); S.decks = S.decks.filter(x => x.id !== id); S.cards = S.cards.filter(c => c.d !== id); save(); go('#/talie'); toast(`Usunięto talię „${d.name}”.`, () => Object.assign(S, old)); },
+  undo: () => { undo?.(); undo = null; save(); $('#toast').innerHTML = ''; render(false); },
+  hidetip: () => { S.set.hideInstall = true; save(); render(false); },
+  install: async () => { const p = prompt; prompt = null; await p?.prompt(); render(false); },
+  export: () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `fiszki-kopia-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
+};
+document.addEventListener('click', e => { const b = e.target.closest('button[data-act]'); if (b) ACT[b.dataset.act]?.(b); });
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, v = Object.fromEntries([...new FormData(f)].map(([k, x]) => [k, String(x).trim()]));
+  if (f.dataset.form === 'answer') {
+    const i = $('#ans'), c = Q.card, L = langOf(c);
+    if (!i.value.trim()) { i.focus(); return; }
+    const pre = Q.type === 'type' ? N.splitArticle(c.w, L)[1].slice(0, 1 + Q.hint) : '', res = N.check(i.value, c.w, L, pre);
+    const whole = pre && !i.value.toLowerCase().trim().startsWith(pre.toLowerCase());
+    answer(res, whole ? pre + i.value : i.value);
+  }
+  if (f.dataset.form === 'word') {
+    if (!v.w || !v.t) return toast('Wpisz słowo i tłumaczenie.');
+    const c = S.cards.find(x => x.id === f.dataset.id);
+    if (c) { Object.assign(c, v); save(); go(`#/talia/${encodeURIComponent(c.d)}`); toast('Zapisano.'); }
+    else { S.cards.push({ id: uid(), d: f.dataset.deck, ...v, s: null }); save(); render(false); $('#w').focus(); toast(`Dodano „${v.w}”. Możesz wpisać następne.`); }
+  }
+  if (f.dataset.form === 'deck') {
+    if (!v.name) return toast('Wpisz nazwę talii.');
+    let d = deck(f.dataset.id);
+    if (d) Object.assign(d, v); else S.decks.push(d = { id: uid(), color: S.decks.length, on: true, ...v });
+    save(); go(`#/talia/${encodeURIComponent(d.id)}`);
+  }
+  if (f.dataset.form === 'import') {
+    const id = f.dataset.deck, r = N.parseImport(v.txt), have = new Set(inDeck(id).map(c => c.w.toLowerCase()));
+    const add = r.cards.filter(c => !have.has(c.w.toLowerCase()) && have.add(c.w.toLowerCase()));
+    if (!r.cards.length) return toast('Nie widzę słów. Każdy wiersz musi mieć słowo i tłumaczenie.');
+    S.cards.push(...add.map(c => ({ id: uid(), d: id, ...c, s: null }))); save(); go(`#/talia/${encodeURIComponent(id)}`);
+    toast(`Dodano: ${words(add.length)}.${add.length < r.cards.length ? ` Powtórzone pominięto: ${r.cards.length - add.length}.` : ''}`);
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'find') { const q = e.target.value.trim().toLowerCase(); let n = 0; document.querySelectorAll('#wl li').forEach(l => { l.hidden = !$('.dn', l).textContent.toLowerCase().includes(q); n += !l.hidden; }); $('#nf').hidden = n > 0; }
+  if (e.target.id === 'txt') { const r = N.parseImport(e.target.value); $('#cnt').textContent = `Rozpoznane: ${words(r.cards.length)}${r.bad ? `. Wiersze bez tłumaczenia: ${r.bad}` : ''}`; }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.act === 'toggle') { deck(t.dataset.id).on = t.checked; save(); }
+  if (t.dataset.set) { S.set[t.dataset.set] = t.type === 'checkbox' ? t.checked : /^\d+$/.test(t.value) ? +t.value : t.value; save(); }
+  if (t.id === 'restore' && t.files[0]) {
+    try {
+      const d = JSON.parse(await t.files[0].text());
+      if (!valid(d)) throw 0;
+      if (confirm(`Wczytać kopię (${words(d.cards.length)})? Zastąpi obecne talie i postępy.`)) { S = { ...d, set: { ...DEFAULTS, ...d.set } }; save(); render(); toast('Kopia wczytana.'); }
+    } catch { toast('To nie jest kopia z tej aplikacji. Wybierz plik fiszki-kopia.json.'); }
+    t.value = '';
+  }
+});
+document.addEventListener('keydown', e => {
+  if (Q?.type === 'flash' && Q.flip && /^[1-4]$/.test(e.key)) $(`.g${e.key - 1}`)?.click();
+  else if (Q?.type === 'choice' && !Q.fb && /^[1-4]$/.test(e.key)) $(`.opts [data-i="${e.key - 1}"]`)?.click();
+});
+// Nowy dzień po powrocie do aplikacji
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !Q && /^#?\/?$/.test(location.hash)) render(false); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.();
+render(false);

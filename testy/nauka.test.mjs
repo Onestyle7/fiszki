@@ -1,0 +1,54 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as N from '../nauka.js';
+import { starterDecks } from '../data.js';
+const T = '2026-12-31';
+
+test('odstępy rosną, błąd je zeruje', () => {
+  let s = N.schedule(null, 2, T); assert.equal(s.due, '2027-01-01');
+  s = N.schedule(s, 2, s.due); assert.equal(s.iv, 4);
+  const iv = s.iv; s = N.schedule(s, 2, s.due); assert.ok(s.iv > iv);
+  const f = N.schedule(s, 0, s.due); assert.equal(f.iv, 0); assert.equal(f.lapses, 1); assert.equal(f.due, s.due);
+});
+test('ćwiczenie przed terminem nie zmienia daty', () => {
+  const s = N.schedule(null, 2, T); assert.deepEqual(N.schedule(s, 3, T), s);
+  assert.equal(N.schedule(s, 0, T).due, T);
+});
+test('pierwsza litera i reszta', () => {
+  assert.equal(N.check('eliable', 'reliable', 'en', 'r'), 'ok');
+  assert.equal(N.check('Reliable ', 'reliable', 'en', 'r'), 'ok');
+  assert.equal(N.check('ut off', 'put off', 'en', 'p'), 'ok');
+  assert.equal(N.check('elable', 'reliable', 'en', 'r'), 'near');
+  assert.equal(N.check('oad', 'reliable', 'en', 'r'), 'no');
+  assert.equal(N.check('', 'reliable', 'en', 'r'), 'no');
+  assert.equal(N.check('ely', 'to rely', 'en', 'r'), 'ok');
+  assert.equal(N.check('to rely', 'to rely', 'en'), 'ok');
+  assert.equal(N.check('nino', 'el niño', 'es'), 'near');
+});
+test('przedimki', () => {
+  assert.deepEqual(N.splitArticle('der Hund', 'de'), ['der ', 'Hund']);
+  assert.deepEqual(N.splitArticle("l'eau", 'fr'), ["l'", 'eau']);
+  assert.deepEqual(N.splitArticle('lettre', 'fr'), ['', 'lettre']);
+  assert.deepEqual(N.splitArticle('ticket', 'en'), ['', 'ticket']);
+});
+test('import', () => {
+  const r = N.parseImport('dog - pies\ncat\tkot\tan animal\nwell-known; znany\n\nbzdura');
+  assert.equal(r.cards.length, 3); assert.equal(r.bad, 1); assert.equal(r.cards[2].w, 'well-known');
+});
+test('seria dni', () => {
+  assert.equal(N.streak({ '2026-12-30': { n: 1 }, '2026-12-29': { n: 3 } }, T), 2);
+  assert.equal(N.streak({ '2026-12-29': { n: 3 } }, T), 0);
+});
+test('talie startowe są kompletne', () => {
+  const { cards } = starterDecks();
+  assert.equal(cards.length, 80);
+  for (const c of cards) {
+    assert.ok(c.w && c.t && c.x && c.e, c.id);
+    assert.ok(N.cloze(c, 'en'), 'luka: ' + c.w);
+    assert.ok(!new RegExp(`\\b${c.w}\\b`, 'i').test(c.x), 'opis zdradza: ' + c.w);
+  }
+  assert.equal(new Set(cards.map(c => c.w)).size, 80);
+});
+test('odmiana', () => {
+  assert.equal(N.plural(1, 'słowo', 'słowa', 'słów'), '1 słowo'); assert.equal(N.plural(22, 'słowo', 'słowa', 'słów'), '22 słowa'); assert.equal(N.plural(12, 'słowo', 'słowa', 'słów'), '12 słów');
+});
