@@ -50,8 +50,8 @@ export function splitArticle(word, lang) {
   return m && m[0].length < word.length ? [m[0], word.slice(m[0].length)] : ['', word];
 }
 
-const norm = s => s.normalize('NFC').toLowerCase().replace(/[’`´]/g, "'").replace(/[.!?,;]/g, '').replace(/\s+/g, ' ').trim();
-const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/ß/g, 'ss');
+const norm = s => s.normalize('NFC').toLowerCase().replace(/[’`´]/g, "'").replace(/[.!?¿¡,;]/g, '').replace(/\s+/g, ' ').trim();
+export const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/ß/g, 'ss');
 export function distance(a, b) {
   let p = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
@@ -61,6 +61,8 @@ export function distance(a, b) {
   }
   return p[b.length];
 }
+// To samo słowo z dokładnością do znaków nad literami (nino = niño)
+export const sameLetters = (a, b) => plain(norm(a)) === plain(norm(b));
 // Zwraca 'ok' | 'near' | 'no'. prefix = litery podane na ekranie.
 export function check(input, word, lang, prefix = '') {
   if (!norm(input)) return 'no';
@@ -106,4 +108,35 @@ export function shuffle(a) {
 export function plural(n, one, few, many) {
   const d = n % 10, h = n % 100;
   return `${n} ${n === 1 ? one : d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many}`;
+}
+
+// Znaczenia słów w zdaniach kursu od zera. Zwraca funkcję, która dzieli zdanie na kawałki [tekst, znaczenie | null].
+// Stałe zwroty (np. "get up") i rzeczownik z rodzajnikiem zostają razem.
+export function glosser(extra, lessons, lang) {
+  let dict, max;
+  const build = () => {
+    dict = new Map();
+    for (const [, ...rows] of lessons) for (const r of rows) {
+      const [w, t] = r.split('|'), bare = splitArticle(w, lang)[1].toLowerCase();
+      dict.set(w.toLowerCase(), t); if (lang !== 'en' && !dict.has(bare)) dict.set(bare, t);
+    }
+    for (const x of extra.trim().split(/[\n|]/)) { const i = x.indexOf('='); const k = x.slice(0, i).toLowerCase(); if (k) dict.set(k, x.slice(i + 1)); }
+    max = Math.max(...[...dict.keys()].map(k => k.split(' ').length));
+  };
+  return text => {
+    if (!dict) build();
+    const parts = text.replace(/’/g, "'").match(/[\p{L}']*\p{L}[\p{L}']*|[^\p{L}]+/gu) || [], out = [];
+    for (let i = 0; i < parts.length;) {
+      if (!/\p{L}/u.test(parts[i])) { out.push([parts[i++], null]); continue; }
+      let n = 1;
+      for (let k = max; k > 1; k--) {
+        const g = parts.slice(i, i + 2 * k - 1);
+        if (g.length === 2 * k - 1 && dict.has(g.join('').toLowerCase())) { n = 2 * k - 1; break; }
+      }
+      const x = parts.slice(i, i + n).join('');
+      out.push([x, dict.get(x.toLowerCase()) ?? null]);
+      i += n;
+    }
+    return out;
+  };
 }

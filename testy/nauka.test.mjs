@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as N from '../nauka.js';
 import { starterDecks } from '../data.js';
 import { course } from '../kurs.js';
+import { courseEs, glossEs } from '../kurs-es.js';
 import { courseA1, gloss } from '../kurs-a1.js';
 const T = '2026-12-31';
 
@@ -86,4 +87,17 @@ test('kurs od zera: 50 lekcji po 10 słów, tłumaczenia zdań i znaczenie każd
 test('zwroty w zdaniu zostają razem, wspólne znaczenia są wykrywane', () => {
   assert.deepEqual(gloss('I get up early.').map(x => x[0]), ['I', ' ', 'get up', ' ', 'early', '.']);
   assert.deepEqual(N.meanings('zły (zdenerwowany)'), ['zły']); assert.deepEqual(N.meanings('zły, błędny'), ['zły', 'błędny']);
+});
+test('hiszpański: 53 lekcje po 10 słów, każde słowo w zdaniu ma znaczenie', () => {
+  const { lessons, cards } = courseEs();
+  assert.equal(lessons.length, 53); assert.equal(cards.length, 530);
+  lessons.forEach((t, i) => assert.equal(cards.filter(c => c.l === i + 1).length, 10, t));
+  assert.equal(new Set(cards.map(c => c.w.toLowerCase())).size, 530); assert.equal(new Set(cards.map(c => c.t)).size, 530);
+  for (const c of cards) {
+    assert.ok(c.w && c.t && c.tr, c.id); assert.match(c.e, /^[^\[\]]*\[[^\[\]]+\][^\[\]]*$/, c.w);
+    assert.equal(N.check(N.cloze(c, 'es')[2], c.w, 'es'), 'ok', c.w);
+    assert.equal(glossEs(N.sentence(c)).map(x => x[0]).join(''), N.sentence(c));
+    for (const [x, m] of glossEs(N.sentence(c))) if (/\p{L}/u.test(x)) assert.ok(m, `${c.w}: brak znaczenia „${x}”`);
+  }
+  assert.ok(N.sameLetters('Nino', 'niño')); assert.ok(!N.sameLetters('nina', 'niño'));
 });

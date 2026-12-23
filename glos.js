@@ -3,17 +3,19 @@
 import { INDEKS } from './glos-indeks.js';
 import { course } from './kurs.js';
 import { courseA1 } from './kurs-a1.js';
+import { courseEs } from './kurs-es.js';
 import { starterDecks } from './data.js';
 
 const CACHE = 'glos-1';
 export const canTTS = 'speechSynthesis' in window;
-const ORIG = new Map([...course().cards, ...courseA1().cards, ...starterDecks().cards].map(c => [c.id, c]));
+const ORIG = new Map([...course().cards, ...courseA1().cards, ...courseEs().cards, ...starterDecks().cards].map(c => [c.id, c]));
 const packOf = id => id.slice(0, id.lastIndexOf('-')); // c1-12-3 -> c1-12
 export const PACKS = Object.keys(INDEKS);
 export const mb = list => Math.max(1, Math.round(list.reduce((s, p) => s + Math.max(...Object.values(INDEKS[p]).map(x => x[2])), 0) / 1e6));
 
 // Nagranie pasuje tylko do niezmienionego tekstu
-export const hasRec = (c, kind = 'w') => !!INDEKS[packOf(c.id)]?.[c.id.slice(c.id.lastIndexOf('-') + 1)] && ORIG.get(c.id)?.[kind] === c[kind];
+// (pusty wycinek = słowo celowo zostawione lektorowi z telefonu)
+export const hasRec = (c, kind = 'w') => { const r = INDEKS[packOf(c.id)]?.[c.id.slice(c.id.lastIndexOf('-') + 1)]; return !!r && (kind === 'e' ? r[2] > r[1] : r[1] > r[0]) && ORIG.get(c.id)?.[kind] === c[kind]; };
 export const canSay = (c, kind = 'w') => !!c[kind] && (hasRec(c, kind) || canTTS);
 
 const mem = new Map();

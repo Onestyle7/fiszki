@@ -2,16 +2,18 @@ import { ICONS } from './icons.js';
 import { starterDecks } from './data.js';
 import { course, LESSONS, TAGS, LESSONS_IN, KURS_ID, KURS_VER } from './kurs.js';
 import { A1_ID, A1_VER, A1_LESSONS, courseA1, gloss } from './kurs-a1.js';
+import { ES_ID, ES_VER, ES_LESSONS, courseEs, glossEs } from './kurs-es.js';
 import * as N from './nauka.js';
 import * as G from './glos.js';
 
 /* ---------- Dane ---------- */
 const KEY = 'fiszki-v1';
 const DEFAULTS = { perDay: 10, size: 10, front: 'word', auto: true, big: false };
-// Dwa kursy. `ver` to pole zapisu z wersją kursu, `had` mówi, ile lekcji miała starsza wersja.
+// Kursy; `zero` = od zera: łatwiejsze ćwiczenia i słowa do dotykania. `ver` to pole zapisu z wersją kursu, `had` mówi, ile lekcji miała starsza wersja.
 const KURSY = {
-  [KURS_ID]: { name: 'Kurs B2 → C1', chip: 'C1', color: 5, field: 'kurs', ver: KURS_VER, had: LESSONS_IN, make: course, lessons: LESSONS, tags: TAGS, stages: [[1, 24], [25, 49], [50, 74], [75, 100]], set: { perDay: 10, big: false } },
-  [A1_ID]: { name: 'Kurs od zera', chip: 'A1', color: 3, field: 'kursA1', ver: A1_VER, had: {}, make: courseA1, lessons: A1_LESSONS, tags: [], stages: [[1, 10], [11, 20], [21, 30], [31, 40], [41, 50]], set: { perDay: 5, big: true } },
+  [KURS_ID]: { lang: 'en', name: 'Kurs B2 → C1', chip: 'C1', color: 5, field: 'kurs', ver: KURS_VER, had: LESSONS_IN, make: course, lessons: LESSONS, tags: TAGS, stages: [[1, 24], [25, 49], [50, 74], [75, 100]], set: { perDay: 10, big: false } },
+  [A1_ID]: { lang: 'en', zero: true, gloss, name: 'Kurs od zera', chip: 'A1', color: 3, field: 'kursA1', ver: A1_VER, had: {}, make: courseA1, lessons: A1_LESSONS, tags: [], stages: [[1, 10], [11, 20], [21, 30], [31, 40], [41, 50]], set: { perDay: 5, big: true } },
+  [ES_ID]: { lang: 'es', zero: true, gloss: glossEs, name: 'Hiszpański od zera', chip: 'ES', color: 4, field: 'kursEs', ver: ES_VER, had: {}, make: courseEs, lessons: ES_LESSONS, tags: [], stages: [[1, 10], [11, 20], [21, 30], [31, 40], [41, ES_LESSONS.length]], set: { perDay: 5 } },
 };
 let S = load();
 function load() {
@@ -25,6 +27,7 @@ function load() {
 function withCourse(d) {
   d = { ...d, set: { ...DEFAULTS, ...d.set } };
   if (!KURSY[d.set.level]) d.set.level = KURS_ID; // zapisy sprzed kursu A1
+  if (KURSY[d.set.level].lang === 'en') d.set.en = d.set.level;
   for (const id in KURSY) if (id === d.set.level || d[KURSY[id].field]) addCourse(d, id);
   return d;
 }
@@ -32,13 +35,14 @@ function addCourse(d, id) {
   const k = KURSY[id], v = d[k.field] || 0;
   if (v >= k.ver) return;
   const have = new Set(d.cards.map(c => c.id)), had = k.had[v] || 0; // nie przywracamy słów usuniętych ze starszych lekcji
-  if (!d.decks.some(x => x.id === id)) d.decks = [{ id, name: k.name, lang: 'en', color: k.color, on: true }, ...d.decks];
+  if (!d.decks.some(x => x.id === id)) d.decks = [{ id, name: k.name, lang: k.lang, color: k.color, on: true }, ...d.decks];
   d.cards = [...d.cards, ...k.make().cards.filter(c => c.l > had && !have.has(c.id))];
   d[k.field] = k.ver;
 }
 // Zmiana poziomu wyłącza talie poprzedniego i zapamiętuje jego ustawienia. Postępy zostają.
 function setLevel(id) {
   const from = S.set.level, kept = S.kept ??= {}, back = kept[id];
+  const d = S.days[today()]; if (from && d && !d.by) d.by = { [from]: d.new || 0 };
   if (from) kept[from] = { on: S.decks.filter(d => d.on).map(d => d.id), set: { perDay: S.set.perDay, big: S.set.big } };
   let on = back?.on || [id];
   if (id === KURS_ID && !back) {
@@ -51,6 +55,7 @@ function setLevel(id) {
   if (!S.decks.some(d => on.includes(d.id))) on.push(id);
   for (const d of S.decks) d.on = on.includes(d.id);
   Object.assign(S.set, back?.set || KURSY[id].set, { level: id });
+  if (KURSY[id].lang === 'en') S.set.en = id; // tu wraca przełącznik języka
   save();
 }
 function valid(d) {
@@ -70,7 +75,7 @@ const inScope = sc => { const [d, k] = sc.split('~'); return S.cards.filter(c =>
 const scopeHref = sc => { const [d, k] = sc.split('~'); return KURSY[d] ? kursHref(d, +k) : `#/talia/${encodeURIComponent(d)}`; };
 const homeOf = c => scopeHref(c.l ? `${c.d}~${c.l}` : c.d);
 // Nowe słowa: najpierw kurs po kolei (od zera także w obrębie lekcji), potem reszta losowo
-const place = c => (c.l || 999) + (c.d === A1_ID ? c.id.split('-')[2] / 100 : 0);
+const place = c => (c.l || 999) + (KURSY[c.d]?.zero ? c.id.split('-')[2] / 100 : 0);
 const freshFirst = cs => N.shuffle(cs.filter(c => !c.s)).sort((a, b) => place(a) - place(b));
 const inDeck = id => S.cards.filter(c => c.d === id);
 const active = () => S.cards.filter(c => deck(c.d)?.on);
@@ -81,10 +86,12 @@ const LANGS = { en: 'angielski', de: 'niemiecki', es: 'hiszpański', fr: 'francu
 const COLORS = 6;
 const words = n => N.plural(n, 'słowo', 'słowa', 'słów');
 
+// Każdy kurs ma własny limit nowych słów. `by` nie ma w starszych zapisach.
+const newToday = d => (d?.by ? d.by[S.set.level] : d?.new) || 0;
 function dailyPool() {
   const t = today(), a = active();
   const due = a.filter(c => N.isDue(c, t));
-  const left = Math.max(0, S.set.perDay - (S.days[t]?.new || 0));
+  const left = Math.max(0, S.set.perDay - newToday(S.days[t]));
   return { due, fresh: a.filter(c => !c.s), left };
 }
 const dailyCount = () => { const p = dailyPool(); return p.due.length + Math.min(p.left, p.fresh.length); };
@@ -120,19 +127,23 @@ const MODES = {
 };
 // Od zera: najpierw rozpoznawanie, pisanie na końcu
 const MODES_A1 = { flash: MODES.flash, choice: MODES.choice, hear: ['headphones', 'Słuchaj i wybierz'], match: MODES.match, cloze: MODES.cloze, type: ['pencil-line', 'Napisz słowo'] };
-const isA1 = scope => scope ? scope.split('~')[0] === A1_ID : S.set.level === A1_ID;
-const modeButtons = scope => `<div class="modes">${Object.entries(isA1(scope) ? MODES_A1 : MODES).map(([m, [i, l]]) =>
+const isZero = scope => !!KURSY[scope ? scope.split('~')[0] : S.set.level]?.zero;
+const modeButtons = scope => `<div class="modes">${Object.entries(isZero(scope) ? MODES_A1 : MODES).map(([m, [i, l]]) =>
   `<button data-act="start" data-mode="${m}" data-scope="${esc(scope)}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 /* ---------- Ekrany ---------- */
 function vStart() {
   const b = (id, t, d) => `<button class="pickl" data-act="level" data-id="${id}"><span class="dn"><b>${t}</b><small>${d}</small></span>${ic('chevron-right')}</button>`;
   return `<div class="hero start"><div class="in"><div class="herotop"><span class="brand">Fiszki</span></div>
-    <h1 tabindex="-1">Ile angielskiego już znasz?</h1>
-    ${b(A1_ID, 'Zaczynam od zera', `Poziom A1: ${A1_LESSONS.length * 10} pierwszych słów. Każde zdanie ma polskie tłumaczenie.`)}
-    ${b(KURS_ID, 'Znam już sporo', `Od B2 do C1: ${LESSONS.length * 10} słów i phrasal verbs z opisami po angielsku.`)}
-    <p class="done">Poziom zmienisz w każdej chwili w Postępach.</p></div></div>`;
+    <h1 tabindex="-1">Czego chcesz się uczyć?</h1>
+    ${b(A1_ID, 'Angielski: zaczynam od zera', `Poziom A1: ${A1_LESSONS.length * 10} pierwszych słów. Każde zdanie ma polskie tłumaczenie.`)}
+    ${b(KURS_ID, 'Angielski: znam już sporo', `Od B2 do C1: ${LESSONS.length * 10} słów i phrasal verbs z opisami po angielsku.`)}
+    ${b(ES_ID, 'Hiszpański: zaczynam od zera', `Od zera, poziom A1: ${ES_LESSONS.length * 10} słów. Każde zdanie ma polskie tłumaczenie.`)}
+    <p class="done">Kurs zmienisz w każdej chwili w Postępach.</p></div></div>`;
 }
+// Przełącznik widać dopiero, gdy uczysz się obu języków
+const langSwitch = () => S[KURSY[ES_ID].field] && S.set.en ? `<div class="langs" role="group" aria-label="Język">${[[S.set.en, 'Angielski'], [ES_ID, 'Hiszpański']].map(([id, l]) =>
+  `<button data-act="level" data-id="${id}" aria-pressed="${id === S.set.level}">${l}</button>`).join('')}</div>` : '';
 function vHome() {
   const n = dailyCount(), st = N.streak(S.days, today()), size = Math.min(n, S.set.size), done = S.days[today()]?.n || 0;
   const any = active().length;
@@ -144,7 +155,7 @@ function vHome() {
     <button class="btn big" data-act="start" data-mode="extra" data-scope="">Ćwicz dalej</button>`;
   return `<header class="hero"><div class="in">
       <div class="herotop"><span class="brand">Fiszki</span><span class="streak">${ic('flame')}${st ? N.plural(st, 'dzień', 'dni', 'dni') + ' z rzędu' : 'Zacznij serię dziś'}</span></div>
-      ${hero}
+      ${langSwitch()}${hero}
       <p class="done">${done ? `Dzisiaj ${N.plural(done, 'odpowiedź', 'odpowiedzi', 'odpowiedzi')}, w tym ${S.days[today()].ok} dobrych` : 'Krótka sesja miesza różne ćwiczenia'}</p>
     </div></header>
     <div class="in body">
@@ -199,7 +210,8 @@ const deckRow = d => {
 };
 function vDecks() {
   return `<div class="in body page"><div class="head"><h1 tabindex="-1">Talie</h1><a class="btn small" href="#/nowa-talia">${ic('plus')}Nowa talia</a></div>
-    ${S.decks.length ? `<ul class="list">${S.decks.map(deckRow).join('')}</ul>` : '<p class="empty">Nie masz jeszcze talii. Utwórz pierwszą i wklej do niej listę słów.</p>'}</div>`;
+    ${S.decks.length ? `<ul class="list">${S.decks.map(deckRow).join('')}</ul>` : '<p class="empty">Nie masz jeszcze talii. Utwórz pierwszą i wklej do niej listę słów.</p>'}
+    ${S[KURSY[ES_ID].field] ? '' : `<section><h2>Drugi język</h2><button class="pickl" data-act="level" data-id="${ES_ID}"><span class="dn"><b>Hiszpański od zera</b><small>${words(ES_LESSONS.length * 10)}, osobny plan na każdy dzień. Angielski zostaje bez zmian.</small></span>${ic('chevron-right')}</button></section>`}</div>`;
 }
 
 const back = (h, l) => `<a class="back" href="${h}">${ic('arrow-left')}${esc(l)}</a>`;
@@ -260,13 +272,13 @@ function vProgress() {
       return `<li class="${n ? 'on' : ''}"><span>${new Date(y, m - 1, dd).toLocaleDateString('pl-PL', { weekday: 'short' }).replace('.', '')}</span><b>${n}</b></li>`; }).join('')}</ol><p class="note">Liczba odpowiedzi każdego dnia.</p></section>
     <section><h2>Twoje słowa</h2><dl class="stats"><div><dt>Opanowane</dt><dd>${by('known')}</dd></div><div><dt>W nauce</dt><dd>${by('learning')}</dd></div><div><dt>Nowe</dt><dd>${by('new')}</dd></div></dl><p class="note">Słowo jest opanowane, gdy wraca nie częściej niż co 3 tygodnie.</p></section>
     ${hard.length ? `<section><h2>Sprawiają kłopot</h2><ul class="list">${hard.map(wordRow).join('')}</ul></section>` : ''}
-    <section><h2>Ustawienia</h2>${opt('level', 'Poziom', [[A1_ID, 'od zera (A1)'], [KURS_ID, 'B2 → C1']], S.set.level)}
+    <section><h2>Ustawienia</h2>${opt('level', 'Kurs', [[A1_ID, 'Angielski od zera'], [KURS_ID, 'Angielski B2 → C1'], [ES_ID, 'Hiszpański od zera']], S.set.level)}
       ${opt('perDay', 'Nowe słowa dziennie', [0, 5, 10, 15, 20, 30].map(v => [v, v]), S.set.perDay)}
       ${opt('size', 'Słowa w sesji', [5, 10, 15, 20].map(v => [v, v]), S.set.size)}
       ${opt('front', 'Przód fiszki', [['word', 'słowo'], ['trans', 'tłumaczenie']], S.set.front)}
       <label class="check"><input type="checkbox" data-set="auto" ${S.set.auto ? 'checked' : ''}><span>Czytaj słowa na głos</span></label>
       <label class="check"><input type="checkbox" data-set="big" ${S.set.big ? 'checked' : ''}><span>Większy tekst</span></label></section>
-    <section><h2>Nagrania</h2><p>Słowa i zdania z kursu czyta nagrany głos z brytyjskim akcentem. Pobierz wszystkie, jeśli chcesz ich słuchać bez internetu.</p>
+    <section><h2>Nagrania</h2><p>Słowa i zdania z kursu czyta nagrany głos (${KURSY[S.set.level].lang === 'es' ? 'hiszpański z Hiszpanii' : 'brytyjski akcent'}). Pobierz wszystkie, jeśli chcesz ich słuchać bez internetu.</p>
       <div class="acts"><button class="btn small quiet" data-act="getvoice">${ic('download')}Pobierz nagrania (${G.mb(myPacks())} MB)</button></div><p class="note" id="vst" role="status"></p></section>
     <section><h2>Kopia zapasowa</h2><p>Dane są tylko w tym telefonie lub przeglądarce. Pobierz kopię, żeby przenieść je dalej.</p>
       <div class="acts"><button class="btn small quiet" data-act="export">${ic('download')}Pobierz kopię</button><label class="btn small quiet filebtn">${ic('upload')}Wczytaj kopię<input type="file" id="restore" accept=".json,application/json"></label></div></section>
@@ -313,10 +325,10 @@ const SAME = [['i', 'eye'], ['see', 'sea'], ['two', 'to'], ['four', 'for'], ['so
 const sameSound = (a, b) => SAME.some(p => p.includes(a.toLowerCase()) && p.includes(b.toLowerCase()));
 function options(c, ear) {
   const seen = new Set(N.meanings(c.t)), out = [];
-  const far = x => (x.p !== c.p) + (c.d === A1_ID && Math.abs(x.l - c.l) > 1); // od zera: odpowiedzi z sąsiednich lekcji
+  const far = x => (x.p !== c.p) + (KURSY[c.d]?.zero && Math.abs(x.l - c.l) > 1); // od zera: odpowiedzi z sąsiednich lekcji
   for (const x of [...N.shuffle(inDeck(c.d)).sort((a, b) => far(a) - far(b)), ...N.shuffle(S.cards.filter(y => y.d !== c.d && langOf(y) === langOf(c)))]) {
     const k = N.meanings(x.t);
-    if (x.w.toLowerCase() === c.w.toLowerCase() || k.some(m => seen.has(m)) || (ear && sameSound(x.w, c.w))) continue;
+    if (x.w.toLowerCase() === c.w.toLowerCase() || k.some(m => seen.has(m)) || (ear && (sameSound(x.w, c.w) || N.plain(x.w) === N.plain(c.w)))) continue;
     k.forEach(m => seen.add(m)); out.push(x.t);
     if (out.length === 3) break;
   }
@@ -325,7 +337,7 @@ function options(c, ear) {
 function typeFor(c) {
   if (!c.s) return 'intro';
   const r = c.s.reps, luka = N.cloze(c, langOf(c)) ? ['cloze'] : [];
-  if (c.d === A1_ID) return ['choice', 'hear', luka[0] || 'type', 'type'][r] || N.shuffle(['type', 'hear', ...luka])[0]; // od zera: rozpoznaj, usłysz, uzupełnij, napisz
+  if (KURSY[c.d]?.zero) return ['choice', 'hear', luka[0] || 'type', 'type'][r] || N.shuffle(['type', 'hear', ...luka])[0]; // od zera: rozpoznaj, usłysz, uzupełnij, napisz
   const can = ['type', ...luka, ...(G.canSay(c) ? ['listen'] : [])];
   if (c.l) return r <= 1 ? 'type' : N.shuffle(can)[0]; // kurs: od początku piszesz z pamięci
   if (r <= 1) return 'choice';
@@ -373,7 +385,7 @@ function record(c, grade) {
   if (Q.claim && grade === 2) return confirmKnown(c);
   const d = day();
   d.n++; if (grade) d.ok++;
-  if (!c.s) d.new++;
+  if (!c.s) { d.by ??= { [S.set.level]: d.new }; d.new++; d.by[S.set.level] = (d.by[S.set.level] || 0) + 1; }
   c.s = N.schedule(c.s, grade, today());
   if (!Q.first.has(c.id)) Q.first.set(c.id, grade > 0);
   if (grade || (Q.tries[c.id] = (Q.tries[c.id] || 0) + 1) > 2) Q.done.add(c.id);
@@ -381,12 +393,14 @@ function record(c, grade) {
   save();
 }
 function next() {
-  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: Q.card.l && Q.card.d !== A1_ID && N.cloze(Q.card, langOf(Q.card)) ? 'cloze' : 'choice' });
+  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: Q.card.l && !KURSY[Q.card.d]?.zero && N.cloze(Q.card, langOf(Q.card)) ? 'cloze' : 'choice' });
   else record(Q.card, Q.fb ? Q.fb.grade : 0);
   step(); show();
 }
 function answer(res, given) {
-  Q.fb = { res, given, grade: res === 'no' ? 0 : res === 'near' || Q.hint || Q.trans ? 1 : 2 };
+  const accent = res === 'near' && langOf(Q.card) !== 'en' && [target(Q.card), Q.card.w].some(w => N.sameLetters(given, w));
+  if (accent) res = 'ok'; // brak kreski nad literą to nie błąd, tylko podpowiedź
+  Q.fb = { res, given, accent, grade: res === 'no' ? 0 : res === 'near' || Q.hint || Q.trans ? 1 : 2 };
   show();
 }
 function show() { render(); autoSay(); }
@@ -396,18 +410,18 @@ const shell = (inner, prog) => {
   return `<div class="session c${c % COLORS}"><div class="in"><div class="bar"><button class="iconbtn" data-act="quit" aria-label="Zakończ sesję">${ic('x')}</button>
     <progress value="${prog[0]}" max="${prog[1]}" aria-label="Postęp sesji"></progress><span class="num">${prog[0]} z ${prog[1]}</span></div>${inner}</div></div>`;
 };
-const example = c => !c.e ? '' : S.set.level === A1_ID && langOf(c) === 'en' ? glossed(c)
+const example = c => !c.e ? '' : KURSY[S.set.level].zero && langOf(c) === KURSY[S.set.level].lang ? glossed(c)
   : `<p class="ex">${esc(N.sentence(c))}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}`;
 // Zdanie dla początkujących: pod spodem tłumaczenie, a każde słowo można dotknąć
 function glossed(c) {
   let h = '', run = '';
   const end = () => { if (run) h += `<span class="nb">${run}</span>`; run = ''; };
-  for (const [x, m] of gloss(N.sentence(c))) {
-    if (m) run += `<button type="button" class="tok" data-act="tok" data-m="${esc(m)}" lang="en">${esc(x)}</button>`;
+  for (const [x, m] of KURSY[S.set.level].gloss(N.sentence(c))) {
+    if (m) run += `<button type="button" class="tok" data-act="tok" data-m="${esc(m)}" lang="${langOf(c)}">${esc(x)}</button>`;
     else for (const t of x.split(/(\s+)/)) if (/^\s+$/.test(t)) { end(); h += ' '; } else run += esc(t);
   }
   end();
-  return `<div class="sen"><p class="ex">${h}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}<p class="gl" role="status">Dotknij angielskiego słowa, a pokażę, co znaczy.</p></div>`;
+  return `<div class="sen"><p class="ex">${h}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}<p class="gl" role="status">Dotknij słowa w zdaniu, a pokażę, co znaczy.</p></div>`;
 }
 // Podpowiedziany początek; jednoliterowego słowa („I”) nie zdradzamy
 const start1 = (word, n) => word.length > 1 ? word.slice(0, 1 + n) : '';
@@ -417,7 +431,7 @@ const target = c => Q.type === 'cloze' ? N.cloze(c, langOf(c))[2] : N.splitArtic
 function feedback() {
   const c = Q.card, f = Q.fb, T = { ok: 'Dobrze', near: Q.type === 'cloze' ? 'Prawie, sprawdź formę' : 'Prawie, sprawdź pisownię', no: 'Jeszcze nie' };
   return `<div class="fb ${f.res}" role="status"><h2>${ic(f.res === 'no' ? 'x' : 'check')}${f.over ? 'Zaliczone' : T[f.res]}</h2>
-    ${f.given && f.res !== 'ok' && !f.over ? `<p>Twoja odpowiedź: ${esc(f.given)}</p>` : ''}
+    ${f.accent ? '<p>Zwróć uwagę na znak nad literą.</p>' : ''}${f.given && f.res !== 'ok' && !f.over ? `<p>Twoja odpowiedź: ${esc(f.given)}</p>` : ''}
     <p class="ans"><b>${esc(c.w)}</b>${sayBtn(c)}</p><p>${esc(c.t)}</p>${example(c)}</div>
     <button class="btn big" data-act="next" data-focus>Dalej</button>
     ${f.res === 'no' && !['choice', 'hear'].includes(Q.type) ? '<button class="ghost" data-act="override">Moja odpowiedź też pasuje</button>' : ''}`;
@@ -526,9 +540,9 @@ addEventListener('hashchange', () => { if (skip) skip = false; else render(); })
 const ACT = {
   level: b => { setLevel(b.dataset.id); go('#/'); prefetch(); },
   tok: b => {
-    const box = b.closest('.sen'), w = b.textContent, c = S.cards.find(x => x.d === A1_ID && x.w.toLowerCase() === w.toLowerCase());
+    const box = b.closest('.sen'), w = b.textContent, c = S.cards.find(x => x.d === S.set.level && [x.w, N.splitArticle(x.w, langOf(x))[1]].some(y => y.toLowerCase() === w.toLowerCase()));
     box.querySelectorAll('.tok').forEach(x => x.classList.toggle('on', x === b));
-    $('.gl', box).innerHTML = `<b lang="en">${esc(w)}:</b> ${esc(b.dataset.m)}`; $('.gl', box).classList.add('on');
+    $('.gl', box).innerHTML = `<b lang="${b.lang}">${esc(w)}:</b> ${esc(b.dataset.m)}`; $('.gl', box).classList.add('on');
     if (c) speak(c);
   },
   start: b => start(b.dataset.mode, b.dataset.scope),
@@ -574,7 +588,8 @@ document.addEventListener('submit', e => {
     if (res === 'no' && goal !== c.w && N.check(i.value, c.w, L, pre) !== 'no') res = 'near'; // dobre słowo, zła forma
     const typedAll = [goal, c.w].some(w => N.check(i.value, w, L) !== 'no');
     const whole = pre && !typedAll && !i.value.toLowerCase().trim().startsWith(pre.toLowerCase());
-    answer(res, whole ? pre + i.value : i.value);
+    const full = pre && N.sameLetters(pre + i.value, target(c)) ? pre + i.value : whole ? pre + i.value : i.value;
+    answer(res, full);
   }
   if (f.dataset.form === 'word') {
     if (!v.w || !v.t) return toast('Wpisz słowo i tłumaczenie.');
@@ -603,7 +618,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.dataset.act === 'toggle') { deck(t.dataset.id).on = t.checked; save(); }
-  if (t.dataset.set === 'level') { setLevel(t.value); render(false); prefetch(); toast(`Poziom: ${KURSY[t.value].chip}. Postępy z drugiego kursu są zachowane.`); }
+  if (t.dataset.set === 'level') { setLevel(t.value); render(false); prefetch(); toast(`${KURSY[t.value].name}. Postępy z poprzedniego kursu są zachowane.`); }
   else if (t.dataset.set) { S.set[t.dataset.set] = t.type === 'checkbox' ? t.checked : /^\d+$/.test(t.value) ? +t.value : t.value; save(); if (t.dataset.set === 'big') render(false); }
   if (t.id === 'restore' && t.files[0]) {
     try {

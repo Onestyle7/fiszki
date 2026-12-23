@@ -1,6 +1,7 @@
 // Kurs od zera (A1): 50 lekcji po 10 słów.
 // Wiersz: słowo | tłumaczenie | zdanie z [formą do luki] | tłumaczenie zdania.
 // Numer lekcji i kolejność tworzą id, więc nowe lekcje dopisuj na końcu.
+import { glosser } from './nauka.js';
 const TXT = `
 # Powitania
 hello|dzień dobry, cześć|[Hello], I am Anna.|Dzień dobry, jestem Anna.
@@ -578,26 +579,4 @@ lives=mieszka|opens=otwiera się|wants=chce|drinks=pije|goes=jedzie, idzie|costs
 coffees=kawy|books=książki|chairs=krzesła|eggs=jajka|days=dni|minutes=minuty|eyes=oczy|children=dzieci|months=miesiące|pounds=funty|photos=zdjęcia|hands=ręce|hours=godziny|legs=nogi|dogs=psy|trees=drzewa|cows=krowy|cakes=ciasta|sons=synowie|flowers=kwiaty
 a lot=dużo|go out=wychodzić|over there=tam|see you=zobaczyć cię; na pożegnanie: do zobaczenia|happy birthday=wszystkiego najlepszego (z okazji urodzin)|take a photo=zrobić zdjęcie|there is=jest, znajduje się|is on=jest na; jest włączone|would like=chciałabym, chciałbym|I am sorry=przepraszam|how old=ile lat
 `;
-let dict, maxLen;
-function build() {
-  dict = new Map(EXTRA.trim().split(/[\n|]/).map(x => { const i = x.indexOf('='); return [x.slice(0, i).toLowerCase(), x.slice(i + 1)]; }));
-  for (const [, ...rows] of L) for (const r of rows) { const [w, t] = r.split('|'); dict.set(w.toLowerCase(), t); }
-  maxLen = Math.max(...[...dict.keys()].map(k => k.split(' ').length));
-}
-// Dzieli zdanie na kawałki [tekst, znaczenie | null]. Stałe zwroty (np. "get up") zostają razem.
-export function gloss(text) {
-  if (!dict) build();
-  const parts = text.replace(/’/g, "'").match(/[A-Za-z']*[A-Za-z][A-Za-z']*|[^A-Za-z]+/g) || [], out = [];
-  for (let i = 0; i < parts.length;) {
-    if (!/[A-Za-z]/.test(parts[i])) { out.push([parts[i++], null]); continue; }
-    let n = 1;
-    for (let k = maxLen; k > 1; k--) {
-      const g = parts.slice(i, i + 2 * k - 1);
-      if (g.length === 2 * k - 1 && dict.has(g.join('').toLowerCase())) { n = 2 * k - 1; break; }
-    }
-    const x = parts.slice(i, i + n).join('');
-    out.push([x, dict.get(x.toLowerCase()) ?? null]);
-    i += n;
-  }
-  return out;
-}
+export const gloss = glosser(EXTRA, L, 'en');
