@@ -38,15 +38,18 @@ export async function saved() {
   const c = await store(); if (!c) return 0;
   return (await c.keys()).filter(r => r.url.endsWith('.bin')).length;
 }
-// Pobiera po kolei; zwraca liczbę paczek, których nie udało się pobrać
-export async function download(list, onStep) {
-  const c = await store(); let bad = 0, n = 0;
+// Pobiera kilka paczek naraz; zwraca liczbę tych, których nie udało się pobrać
+export async function download(list, onStep, threads = 6) {
+  const c = await store(), todo = [...list]; let bad = 0, n = 0;
   if (!c) return list.length;
-  for (const p of list) {
-    const url = `audio/${p}.bin`;
-    try { if (!await c.match(url)) { const r = await fetch(url); if (!r.ok) throw 0; await c.put(url, r); } } catch { bad++; }
-    onStep?.(++n, list.length);
-  }
+  const worker = async () => {
+    for (let p; (p = todo.shift());) {
+      const url = `audio/${p}.bin`;
+      try { if (!await c.match(url)) { const r = await fetch(url); if (!r.ok) throw 0; await c.put(url, r); } } catch { bad++; }
+      onStep?.(++n, list.length);
+    }
+  };
+  await Promise.all(Array.from({ length: threads }, worker));
   return bad;
 }
 export const packsFor = cards => [...new Set(cards.filter(c => hasRec(c)).map(c => packOf(c.id)))];

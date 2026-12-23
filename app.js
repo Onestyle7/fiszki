@@ -543,5 +543,5 @@ render(false);
 // Po cichu dociągamy nagrania do powtórek i trzech najbliższych lekcji
 if (!navigator.connection?.saveData) setTimeout(() => {
   const now = courseNow() || 1;
-  G.download(G.packsFor(active().filter(c => c.s || (c.l >= now && c.l < now + 3))));
+  G.download(G.packsFor(active().filter(c => c.s || (c.l >= now && c.l < now + 3))), null, 2);
 }, 2500);
