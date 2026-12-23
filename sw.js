@@ -1,6 +1,6 @@
 // Zmień numer po każdej zmianie plików, żeby telefon pobrał nową wersję.
-const CACHE = 'fiszki-1';
-const FILES = ['./', 'style.css', 'app.js', 'nauka.js', 'data.js', 'icons.js', 'manifest.webmanifest',
+const CACHE = 'fiszki-2';
+const FILES = ['./', 'style.css', 'app.js', 'nauka.js', 'data.js', 'kurs.js', 'icons.js', 'manifest.webmanifest',
   'fonts/onest-latin.woff2', 'fonts/onest-latin-ext.woff2', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-180.png'];
 
 self.addEventListener('install', e => e.waitUntil(

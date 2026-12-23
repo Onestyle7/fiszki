@@ -28,6 +28,12 @@ export function schedule(s, grade, today) {
   return { ...c, reps: c.reps + 1, iv, due: addDays(today, iv), ef: Math.min(3, Math.max(1.3, c.ef + [0, -0.15, 0, 0.1][grade])) };
 }
 
+// Słowo znane przed kursem i potwierdzone odpowiedzią: wraca dopiero za 3-5 tygodni.
+export function markKnown(today) {
+  const iv = MASTERED + Math.floor(Math.random() * 15);
+  return { due: addDays(today, iv), iv, ef: 2.3, reps: 3, lapses: 0 };
+}
+
 export function streak(days, today) {
   let k = days[today]?.n ? today : addDays(today, -1), n = 0;
   while (days[k]?.n) { n++; k = addDays(k, -1); }
@@ -70,10 +76,13 @@ export function check(input, word, lang, prefix = '') {
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function cloze(card, lang) {
   if (!card.e) return null;
+  const f = card.e.match(/\[([^\]]+)\]/); // [forma odmieniona] wskazana w zdaniu
+  if (f) return [card.e.slice(0, f.index), card.e.slice(f.index + f[0].length), f[1]];
   const bare = splitArticle(card.w, lang)[1];
   const m = card.e.match(new RegExp(`(?<!\\p{L})${reEsc(bare)}(?!\\p{L})`, 'iu'));
-  return m ? [card.e.slice(0, m.index), card.e.slice(m.index + m[0].length)] : null;
+  return m ? [card.e.slice(0, m.index), card.e.slice(m.index + m[0].length), m[0]] : null;
 }
+export const sentence = c => (c.e || '').replace(/\[([^\]]+)\]/, '$1');
 
 export function parseImport(text) {
   const out = [];

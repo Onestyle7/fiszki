@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as N from '../nauka.js';
 import { starterDecks } from '../data.js';
+import { course } from '../kurs.js';
 const T = '2026-12-31';
 
 test('odstępy rosną, błąd je zeruje', () => {
@@ -51,4 +52,19 @@ test('talie startowe są kompletne', () => {
 });
 test('odmiana', () => {
   assert.equal(N.plural(1, 'słowo', 'słowa', 'słów'), '1 słowo'); assert.equal(N.plural(22, 'słowo', 'słowa', 'słów'), '22 słowa'); assert.equal(N.plural(12, 'słowo', 'słowa', 'słów'), '12 słów');
+});
+
+test('kurs: 24 lekcje po 10 haseł, każde z luką, bez dubli', () => {
+  const { lessons, cards } = course(), old = starterDecks().cards.map(c => c.w);
+  assert.equal(lessons.length, 24); assert.equal(cards.length, 240); assert.equal(cards.filter(c => c.p).length, 96);
+  assert.equal(new Set([...cards.map(c => c.w), ...old]).size, 320); assert.equal(new Set(cards.map(c => c.t)).size, 240);
+  for (const c of cards) {
+    assert.ok(c.w && c.t && c.x && c.e, c.id); assert.match(c.e, /^[^\[\]]*\[[^\[\]]+\][^\[\]]*$/, c.w);
+    assert.equal(N.splitArticle(c.w, 'en')[0], '', c.w); assert.equal(N.check(N.cloze(c, 'en')[2], N.cloze(c, 'en')[2], 'en'), 'ok');
+    assert.ok(!N.sentence(c).includes('['));
+  }
+});
+test('forma w zdaniu', () => {
+  const c = { w: 'come up with', e: 'Who [came up with] it?' };
+  assert.deepEqual(N.cloze(c, 'en'), ['Who ', ' it?', 'came up with']); assert.equal(N.sentence(c), 'Who came up with it?');
 });
