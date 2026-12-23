@@ -7,4 +7,6 @@ Aplikacja PWA do nauki słówek. Bez serwera, bez konta, dane zostają w telefon
 - Talie startowe: `data.js`
 - Po każdej zmianie plików podnieś numer `CACHE` w `sw.js`, inaczej telefon zostanie przy starej wersji.
 
+Nagrania w `audio/` powstały w modelu Kokoro-82M (Apache 2.0), głos bf_emma. Po zmianie słowa lub zdania w kursie czyta je lektor telefonu, dopóki nie powstanie nowe nagranie.
+
 Krój pisma: Onest (SIL OFL). Ikony: Lucide (ISC).

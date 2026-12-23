@@ -87,6 +87,8 @@ progress{flex:1;min-width:0;height:10px;appearance:none;border:0;border-radius:5
 .tr{font-weight:700;font-size:1.25rem}.desc{font-size:1.25rem;font-weight:600;line-height:1.4;text-wrap:balance}.ex{color:var(--mut)}.len{color:var(--mut)}
 .say{width:44px;height:44px;border:0;border-radius:50%;display:grid;place-items:center;background:#DCEBEF;color:#0B5563;flex:none}.say.wide{background:#fff2;color:#fff}
 .session .card :focus-visible,.session .ansbox :focus-visible,.session .fb :focus-visible{outline-color:#0B5563}
+.say.mini{display:inline-grid;vertical-align:middle;width:40px;height:40px;margin:2px 0 2px 6px;background:none}.say.mini .ic{width:20px;height:20px}.fb .say.mini{background:#fff}.say:active{transform:scale(.92)}
+.wr{display:flex;align-items:center}.wr .word{flex:1;min-width:0;padding-left:4px}.wr .say.mini{width:48px;height:48px;margin:0 0 0 4px;color:var(--act)}
 .gap{display:inline-block;min-width:96px;border-bottom:3px solid var(--c);line-height:1.1;color:var(--c)}
 .turn{color:var(--mut)}
 .flip{display:grid;perspective:1200px}.side{grid-area:1/1;display:grid;backface-visibility:hidden;-webkit-backface-visibility:hidden;transition:transform .33s cubic-bezier(.2,.8,.2,1)}.rear{transform:rotateY(180deg)}.flip.on .front{transform:rotateY(-180deg)}.flip.on .rear{transform:none}
