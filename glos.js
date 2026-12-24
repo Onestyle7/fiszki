@@ -4,6 +4,7 @@ import { INDEKS } from './glos-indeks.js';
 import { course } from './kurs.js';
 import { courseA1 } from './kurs-a1.js';
 import { courseEs } from './kurs-es.js';
+import { ZDANIA } from './zdania-pl.js';
 import { starterDecks } from './data.js';
 
 const CACHE = 'glos-1';
@@ -16,6 +17,8 @@ export const mb = list => Math.max(1, Math.round(list.reduce((s, p) => s + Math.
 // Nagranie pasuje tylko do niezmienionego tekstu
 // (pusty wycinek = słowo celowo zostawione lektorowi z telefonu)
 export const hasRec = (c, kind = 'w') => { const r = INDEKS[packOf(c.id)]?.[c.id.slice(c.id.lastIndexOf('-') + 1)]; return !!r && (kind === 'e' ? r[2] > r[1] : r[1] > r[0]) && ORIG.get(c.id)?.[kind] === c[kind]; };
+// Tłumaczenie zdania z kursu, o ile zdanie nie zostało zmienione
+export const polish = c => c.tr || (ORIG.get(c.id)?.e === c.e && ZDANIA[packOf(c.id)]?.[c.id.slice(c.id.lastIndexOf('-') + 1)]) || '';
 export const canSay = (c, kind = 'w') => !!c[kind] && (hasRec(c, kind) || canTTS);
 
 const mem = new Map();

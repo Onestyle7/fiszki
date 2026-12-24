@@ -411,7 +411,7 @@ const shell = (inner, prog) => {
     <progress value="${prog[0]}" max="${prog[1]}" aria-label="Postęp sesji"></progress><span class="num">${prog[0]} z ${prog[1]}</span></div>${inner}</div></div>`;
 };
 const example = c => !c.e ? '' : KURSY[S.set.level].zero && langOf(c) === KURSY[S.set.level].lang ? glossed(c)
-  : `<p class="ex">${esc(N.sentence(c))}${sayBtn(c, 'e', 'mini')}</p>${c.tr ? `<p class="extr">${esc(c.tr)}</p>` : ''}`;
+  : `<p class="ex">${esc(N.sentence(c))}${sayBtn(c, 'e', 'mini')}</p>${G.polish(c) ? `<button type="button" class="pl" data-act="pl" data-id="${esc(c.id)}">Pokaż po polsku</button>` : ''}`;
 // Zdanie dla początkujących: pod spodem tłumaczenie, a każde słowo można dotknąć
 function glossed(c) {
   let h = '', run = '';
@@ -539,6 +539,7 @@ addEventListener('hashchange', () => { if (skip) skip = false; else render(); })
 /* ---------- Zdarzenia ---------- */
 const ACT = {
   level: b => { setLevel(b.dataset.id); go('#/'); prefetch(); },
+  pl: b => { const p = document.createElement('p'); p.className = 'extr'; p.tabIndex = -1; p.textContent = G.polish(S.cards.find(c => c.id === b.dataset.id)); b.replaceWith(p); p.focus({ preventScroll: true }); },
   tok: b => {
     const box = b.closest('.sen'), w = b.textContent, c = S.cards.find(x => x.d === S.set.level && [x.w, N.splitArticle(x.w, langOf(x))[1]].some(y => y.toLowerCase() === w.toLowerCase()));
     box.querySelectorAll('.tok').forEach(x => x.classList.toggle('on', x === b));

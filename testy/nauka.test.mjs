@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as N from '../nauka.js';
 import { starterDecks } from '../data.js';
 import { course } from '../kurs.js';
+import { ZDANIA } from '../zdania-pl.js';
 import { courseEs, glossEs } from '../kurs-es.js';
 import { courseA1, gloss } from '../kurs-a1.js';
 const T = '2026-12-31';
@@ -100,4 +101,9 @@ test('hiszpański: 53 lekcje po 10 słów, każde słowo w zdaniu ma znaczenie',
     for (const [x, m] of glossEs(N.sentence(c))) if (/\p{L}/u.test(x)) assert.ok(m, `${c.w}: brak znaczenia „${x}”`);
   }
   assert.ok(N.sameLetters('Nino', 'niño')); assert.ok(!N.sameLetters('nina', 'niño'));
+});
+test('każde zdanie z kursu B2 → C1 i talii startowych ma tłumaczenie', () => {
+  const all = [...course().cards, ...starterDecks().cards];
+  for (const c of all) { const i = c.id.lastIndexOf('-'); assert.ok(ZDANIA[c.id.slice(0, i)]?.[c.id.slice(i + 1)], c.id); }
+  assert.equal(Object.values(ZDANIA).flat().length, all.length);
 });
