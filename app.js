@@ -339,7 +339,7 @@ function typeFor(c) {
   const r = c.s.reps, luka = N.cloze(c, langOf(c)) ? ['cloze'] : [];
   if (KURSY[c.d]?.zero) return ['choice', 'hear', luka[0] || 'type', 'type'][r] || N.shuffle(['type', 'hear', ...luka])[0]; // od zera: rozpoznaj, usłysz, uzupełnij, napisz
   const can = ['type', ...luka, ...(G.canSay(c) ? ['listen'] : [])];
-  if (c.l) return r <= 1 ? 'type' : N.shuffle(can)[0]; // kurs: od początku piszesz z pamięci
+  if (c.l) return ['choice', luka[0] || 'choice', luka[0] || 'type'][r] || N.shuffle(can)[0]; // kurs: rozpoznaj, dwa razy uzupełnij zdanie, potem pisz z opisu
   if (r <= 1) return 'choice';
   if (r === 2) return 'type';
   return N.shuffle([...can, 'flash'])[0];
@@ -393,7 +393,7 @@ function record(c, grade) {
   save();
 }
 function next() {
-  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: Q.card.l && !KURSY[Q.card.d]?.zero && N.cloze(Q.card, langOf(Q.card)) ? 'cloze' : 'choice' });
+  if (Q.type === 'intro') Q.items.splice(Math.min(3, Q.items.length), 0, { id: Q.card.id, type: 'choice' });
   else record(Q.card, Q.fb ? Q.fb.grade : 0);
   step(); show();
 }
